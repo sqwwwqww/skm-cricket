@@ -127,7 +127,7 @@ export function LiveScoringPage() {
   const [tickerCtrl, setTickerCtrl] = useState({
     sponsor_active: false,
     sponsor_title: DEFAULT_TICKER_TEXT,
-    display_mode: 'ticker',
+    display_mode: 'fullscreen',
   });
   const [sponsorModalOpen, setSponsorModalOpen] = useState(false);
   const [sponsorBusy, setSponsorBusy] = useState(false);
@@ -204,7 +204,7 @@ export function LiveScoringPage() {
           sponsor_active: nextActive,
           sponsor_title: tickerCtrl?.sponsor_title?.trim() || DEFAULT_TICKER_TEXT,
           sponsor_video_url: null,
-          display_mode: 'ticker',
+          display_mode: 'fullscreen',
           updated_at: new Date().toISOString(),
         })
         .select()
@@ -251,7 +251,7 @@ export function LiveScoringPage() {
           sponsor_active: Boolean(tickerCtrl?.sponsor_active),
           sponsor_title: sponsorDraft.ticker_text.trim() || DEFAULT_TICKER_TEXT,
           sponsor_video_url: null,
-          display_mode: 'ticker',
+          display_mode: 'fullscreen',
           updated_at: new Date().toISOString(),
         })
         .select()
