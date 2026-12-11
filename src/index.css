@@ -353,3 +353,18 @@ html {
 .overflow-x-auto {
   -webkit-overflow-scrolling: touch;
 }
+
+@keyframes skm-ticker {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-skm-ticker {
+  display: flex;
+  width: max-content;
+  animation: skm-ticker 22s linear infinite;
+}

@@ -59,16 +59,19 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [initialLoaded, setInitialLoaded] = useState(false);
   const [broadcastCtrl, setBroadcastCtrl] = useState(null);
+  const [tickerCtrl, setTickerCtrl] = useState(null);
   const [dismissedTriggerAt, setDismissedTriggerAt] = useState(null);
 
   const loadBroadcastControl = useCallback(async () => {
     const { data, error } = await supabase
       .from('broadcast_controls')
       .select('*')
-      .eq('id', 'global')
-      .maybeSingle();
-    if (!error && data) {
-      setBroadcastCtrl(data);
+      .in('id', ['global', 'ticker']);
+    if (!error && Array.isArray(data)) {
+      const globalRow = data.find((r) => r.id === 'global') || null;
+      const tickerRow = data.find((r) => r.id === 'ticker') || null;
+      if (globalRow) setBroadcastCtrl(globalRow);
+      if (tickerRow) setTickerCtrl(tickerRow);
     }
   }, []);
 
@@ -76,7 +79,7 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
     loadBroadcastControl();
     const ch = supabase
       .channel('overlay-broadcast-controls')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'broadcast_controls', filter: 'id=eq.global' }, loadBroadcastControl)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'broadcast_controls' }, loadBroadcastControl)
       .subscribe();
     const poll = setInterval(loadBroadcastControl, 4000);
     return () => {
@@ -321,14 +324,29 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
   const showSponsorOverlay =
     Boolean(broadcastCtrl?.sponsor_active) &&
     broadcastCtrl?.updated_at !== dismissedTriggerAt;
-  const isFullscreenSponsor = showSponsorOverlay && broadcastCtrl?.display_mode !== 'corner';
-  const isCornerSponsor = showSponsorOverlay && broadcastCtrl?.display_mode === 'corner';
+  const isSplitSponsor = showSponsorOverlay && broadcastCtrl?.display_mode !== 'corner';
+  const showTicker = Boolean(tickerCtrl?.sponsor_active);
+  const tickerText =
+    tickerCtrl?.sponsor_title?.trim() ||
+    'ABC • DEF • FGH • IJK • LMN • Official SKM Society Cricket Sponsors';
+
+  const splitContainerStyle = {
+    bottom: hasCustomBottom ? `${bottomPx}px` : undefined,
+    transform: isSplitSponsor
+      ? `scale(${scale * 0.7})`
+      : scale !== 1
+        ? `scale(${scale})`
+        : undefined,
+    transformOrigin: 'bottom center',
+    width: isSplitSponsor ? '140%' : undefined,
+  };
 
   const sponsorOverlayEl = showSponsorOverlay ? (
-    isFullscreenSponsor ? (
+    isSplitSponsor ? (
       <div
-        className={`${positionClass} inset-0 z-50 flex items-center justify-center ${broadcastCtrl.sponsor_video_url ? 'bg-black' : 'bg-black/90 p-4 sm:p-8'
-          }`}
+        className={`${positionClass} top-0 right-0 bottom-0 w-[30%] z-50 flex items-center justify-center border-l-2 border-amber-400/80 shadow-2xl ${
+          broadcastCtrl.sponsor_video_url ? 'bg-black' : 'bg-black/95 p-3 sm:p-5'
+        }`}
       >
         {broadcastCtrl.sponsor_video_url ? (
           <video
@@ -341,15 +359,15 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
             className="w-full h-full object-contain bg-black"
           />
         ) : (
-          <div className="w-full max-w-2xl rounded-2xl border-2 border-amber-400 bg-gradient-to-br from-[#18110B] via-[#271B10] to-[#18110B] text-amber-50 p-6 sm:p-10 text-center shadow-2xl space-y-3">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-400 text-[#18110B] text-xs font-black tracking-widest uppercase">
-              Official Sponsor Break
+          <div className="w-full rounded-2xl border-2 border-amber-400 bg-gradient-to-br from-[#18110B] via-[#271B10] to-[#18110B] text-amber-50 p-4 sm:p-6 text-center shadow-2xl space-y-2.5">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-400 text-[#18110B] text-[10px] sm:text-xs font-black tracking-widest uppercase">
+              Official Sponsor
             </div>
-            <h2 className="text-2xl sm:text-4xl font-display font-black tracking-wide text-amber-200 uppercase">
+            <h2 className="text-base sm:text-2xl font-display font-black tracking-wide text-amber-200 uppercase break-words">
               {broadcastCtrl.sponsor_title || 'SKM Cricket Tournament Sponsor'}
             </h2>
-            <p className="text-xs sm:text-sm text-amber-100/75">
-              SKM Society Cricket • Live match coverage resumes shortly
+            <p className="text-[11px] sm:text-xs text-amber-100/75">
+              SKM Society Cricket
             </p>
           </div>
         )}
@@ -380,13 +398,39 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
     )
   ) : null;
 
+  const tickerEl = showTicker ? (
+    <div
+      className={`${positionClass} bottom-0 left-0 ${
+        isSplitSponsor ? 'w-[70%]' : 'right-0'
+      } z-[45] h-7 bg-[#18110B]/95 border-t border-amber-400/70 text-amber-100 flex items-center overflow-hidden shadow-lg`}
+    >
+      <div className="px-2.5 h-full flex items-center bg-amber-400 text-[#18110B] text-[10px] font-black uppercase tracking-widest shrink-0 z-10">
+        Sponsors
+      </div>
+      <div className="flex-1 overflow-hidden relative">
+        <div className="animate-skm-ticker text-[11px] sm:text-xs font-bold tracking-wide text-amber-200 whitespace-nowrap">
+          <span className="pr-12">{tickerText}</span>
+          <span className="pr-12" aria-hidden="true">{tickerText}</span>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <div className={rootClass}>
       {sponsorOverlayEl}
+      {tickerEl}
       <div
-        style={containerStyle}
-        className={`${positionClass} inset-x-0 bottom-3 sm:bottom-5 px-2 sm:px-6 flex flex-col items-center gap-1.5`}
+        className={`${positionClass} left-0 ${
+          isSplitSponsor ? 'w-[70%]' : 'right-0'
+        } ${
+          showTicker ? 'bottom-8 sm:bottom-10' : 'bottom-3 sm:bottom-5'
+        } px-2 sm:px-6 flex justify-center pointer-events-none`}
       >
+        <div
+          style={splitContainerStyle}
+          className="w-full max-w-[1280px] flex flex-col items-center gap-1.5 pointer-events-auto"
+        >
         {/* Optional subtle top pill row for Power Over / Boundary / Category */}
         <div className="w-full max-w-[1280px] flex items-center justify-between px-2 text-[10px] sm:text-xs font-extrabold uppercase tracking-wider">
           <div className="flex items-center gap-1.5">
@@ -549,6 +593,7 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
             {/* Bowling Team Crest */}
             <TeamCrest team={bowlingTeam} fallbackCode="BWL" />
           </div>
+        </div>
         </div>
       </div>
     </div>

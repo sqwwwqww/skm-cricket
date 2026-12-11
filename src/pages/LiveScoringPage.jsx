@@ -116,12 +116,18 @@ export function LiveScoringPage() {
   const [pomId, setPomId] = useState('');
   const [completeModalOpen, setCompleteModalOpen] = useState(false);
 
-  // Live Broadcast Sponsor Break controls (synced to /overlay/live via Supabase Realtime)
+  // Live Broadcast Sponsor Break & Bottom Ticker controls (synced to /overlay/live via Supabase Realtime)
+  const DEFAULT_TICKER_TEXT = 'ABC • DEF • FGH • IJK • LMN • Official SKM Society Cricket Sponsors';
   const [broadcastCtrl, setBroadcastCtrl] = useState({
     sponsor_active: false,
     sponsor_title: 'Official Tournament Sponsor',
     sponsor_video_url: '',
     display_mode: 'fullscreen',
+  });
+  const [tickerCtrl, setTickerCtrl] = useState({
+    sponsor_active: false,
+    sponsor_title: DEFAULT_TICKER_TEXT,
+    display_mode: 'ticker',
   });
   const [sponsorModalOpen, setSponsorModalOpen] = useState(false);
   const [sponsorBusy, setSponsorBusy] = useState(false);
@@ -129,16 +135,19 @@ export function LiveScoringPage() {
     sponsor_title: 'Official Tournament Sponsor',
     sponsor_video_url: '',
     display_mode: 'fullscreen',
+    ticker_text: DEFAULT_TICKER_TEXT,
   });
 
   const loadBroadcastControl = useCallback(async () => {
     const { data } = await supabase
       .from('broadcast_controls')
       .select('*')
-      .eq('id', 'global')
-      .maybeSingle();
-    if (data) {
-      setBroadcastCtrl(data);
+      .in('id', ['global', 'ticker']);
+    if (Array.isArray(data)) {
+      const globalRow = data.find((r) => r.id === 'global');
+      const tickerRow = data.find((r) => r.id === 'ticker');
+      if (globalRow) setBroadcastCtrl(globalRow);
+      if (tickerRow) setTickerCtrl(tickerRow);
     }
   }, []);
 
@@ -146,7 +155,7 @@ export function LiveScoringPage() {
     loadBroadcastControl();
     const ch = supabase
       .channel('scorer-broadcast-controls')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'broadcast_controls', filter: 'id=eq.global' }, loadBroadcastControl)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'broadcast_controls' }, loadBroadcastControl)
       .subscribe();
     return () => supabase.removeChannel(ch);
   }, [loadBroadcastControl]);
@@ -183,6 +192,38 @@ export function LiveScoringPage() {
     }
   };
 
+  const handleToggleTicker = async () => {
+    if (!session) return;
+    const nextActive = !tickerCtrl?.sponsor_active;
+    setSponsorBusy(true);
+    try {
+      const { data, error } = await supabase
+        .from('broadcast_controls')
+        .upsert({
+          id: 'ticker',
+          sponsor_active: nextActive,
+          sponsor_title: tickerCtrl?.sponsor_title?.trim() || DEFAULT_TICKER_TEXT,
+          sponsor_video_url: null,
+          display_mode: 'ticker',
+          updated_at: new Date().toISOString(),
+        })
+        .select()
+        .single();
+      if (error) throw error;
+      if (data) setTickerCtrl(data);
+      setStatusMsg({
+        tone: 'success',
+        text: nextActive
+          ? 'Bottom sponsor ticker is now scrolling LIVE.'
+          : 'Bottom sponsor ticker stopped.',
+      });
+    } catch (err) {
+      setStatusMsg({ tone: 'error', text: err.message });
+    } finally {
+      setSponsorBusy(false);
+    }
+  };
+
   const handleSaveSponsorSettings = async (activateNow = false) => {
     if (!session) return;
     setSponsorBusy(true);
@@ -202,6 +243,21 @@ export function LiveScoringPage() {
         .single();
       if (error) throw error;
       if (data) setBroadcastCtrl(data);
+
+      const { data: tickerData, error: tickerErr } = await supabase
+        .from('broadcast_controls')
+        .upsert({
+          id: 'ticker',
+          sponsor_active: Boolean(tickerCtrl?.sponsor_active),
+          sponsor_title: sponsorDraft.ticker_text.trim() || DEFAULT_TICKER_TEXT,
+          sponsor_video_url: null,
+          display_mode: 'ticker',
+          updated_at: new Date().toISOString(),
+        })
+        .select()
+        .single();
+      if (!tickerErr && tickerData) setTickerCtrl(tickerData);
+
       setSponsorModalOpen(false);
       setStatusMsg({
         tone: 'success',
@@ -1090,11 +1146,34 @@ export function LiveScoringPage() {
               </button>
               <button
                 type="button"
+                disabled={sponsorBusy}
+                onClick={handleToggleTicker}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors disabled:opacity-50 ${tickerCtrl?.sponsor_active
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                  : 'bg-surface hover:bg-surface-hover text-ink border border-line'
+                  }`}
+                title="Toggle continuous scrolling sponsor strip at the bottom of /overlay/live"
+              >
+                {tickerCtrl?.sponsor_active ? (
+                  <>
+                    <Square className="w-3 h-3 fill-current" />
+                    <span>Stop Ticker</span>
+                  </>
+                ) : (
+                  <>
+                    <Tv className="w-3 h-3" />
+                    <span>Show Ticker</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   setSponsorDraft({
                     sponsor_title: broadcastCtrl?.sponsor_title || 'Official Tournament Sponsor',
                     sponsor_video_url: broadcastCtrl?.sponsor_video_url || '',
                     display_mode: broadcastCtrl?.display_mode || 'fullscreen',
+                    ticker_text: tickerCtrl?.sponsor_title || DEFAULT_TICKER_TEXT,
                   });
                   setSponsorModalOpen(true);
                 }}
@@ -2142,9 +2221,22 @@ export function LiveScoringPage() {
                     onChange={(e) => setSponsorDraft((d) => ({ ...d, display_mode: e.target.value }))}
                     className="w-full h-10 px-3 rounded-xl border border-line bg-surface text-ink text-sm"
                   >
-                    <option value="fullscreen">Fullscreen Sponsor Break (between overs)</option>
+                    <option value="fullscreen">70% Live Match + 30% Sponsor Panel (Recommended)</option>
                     <option value="corner">Top-Right Corner Box (during play)</option>
                   </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-ink-muted mb-1">
+                    Bottom Scrolling Ticker Text <span className="font-normal opacity-75">(Show Ticker button)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={sponsorDraft.ticker_text}
+                    onChange={(e) => setSponsorDraft((d) => ({ ...d, ticker_text: e.target.value }))}
+                    placeholder={DEFAULT_TICKER_TEXT}
+                    className="w-full h-10 px-3 rounded-xl border border-line bg-surface text-ink text-sm"
+                  />
                 </div>
               </div>
 
