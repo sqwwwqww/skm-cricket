@@ -3,7 +3,7 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { useCricketData } from '../context/DataContext';
 import { formatDecimal } from '../lib/cricketStats';
-import { buildInningsScorecard } from '../lib/liveScoringEngine';
+import { buildInningsScorecard, isPowerOverEnabledForMatch } from '../lib/liveScoringEngine';
 
 /** Shorten long names cleanly for tight TV lower-third broadcast bars. */
 function formatBroadcastName(fullName) {
@@ -228,18 +228,23 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
     );
   }, [inningsList, match?.current_innings_number]);
 
+  const powerOverEnabled = useMemo(
+    () => isPowerOverEnabledForMatch(match, maps.categoriesMap),
+    [match, maps.categoriesMap]
+  );
+
   const scorecard = useMemo(() => {
     if (!activeInnings) return null;
     const innDel = deliveries.filter((d) => d.innings_id === activeInnings.id);
-    return buildInningsScorecard(activeInnings, innDel, maps.playersMap);
-  }, [activeInnings, deliveries, maps.playersMap]);
+    return buildInningsScorecard(activeInnings, innDel, maps.playersMap, powerOverEnabled);
+  }, [activeInnings, deliveries, maps.playersMap, powerOverEnabled]);
 
   const inn1Scorecard = useMemo(() => {
     const inn1 = inningsList.find((i) => i.innings_number === 1);
     if (!inn1) return null;
     const inn1Del = deliveries.filter((d) => d.innings_id === inn1.id);
-    return buildInningsScorecard(inn1, inn1Del, maps.playersMap);
-  }, [inningsList, deliveries, maps.playersMap]);
+    return buildInningsScorecard(inn1, inn1Del, maps.playersMap, powerOverEnabled);
+  }, [inningsList, deliveries, maps.playersMap, powerOverEnabled]);
 
   const containerStyle = {
     bottom: hasCustomBottom ? `${bottomPx}px` : undefined,
@@ -296,7 +301,7 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
   const totalAllowedBalls = oversLimit * 6;
   const legalBalls = scorecard.legalBalls || 0;
   const currentOverNum = Math.floor(legalBalls / 6) + 1;
-  const isPowerOver = match.status === 'live' && currentOverNum === 4;
+  const isPowerOver = powerOverEnabled && match.status === 'live' && currentOverNum === 4;
 
   const isChase =
     activeInnings.innings_number === 2 ||
@@ -322,9 +327,8 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
   const sponsorOverlayEl = showSponsorOverlay ? (
     isFullscreenSponsor ? (
       <div
-        className={`${positionClass} inset-0 z-50 flex items-center justify-center ${
-          broadcastCtrl.sponsor_video_url ? 'bg-black' : 'bg-black/90 p-4 sm:p-8'
-        }`}
+        className={`${positionClass} inset-0 z-50 flex items-center justify-center ${broadcastCtrl.sponsor_video_url ? 'bg-black' : 'bg-black/90 p-4 sm:p-8'
+          }`}
       >
         {broadcastCtrl.sponsor_video_url ? (
           <video

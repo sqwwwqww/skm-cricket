@@ -4,7 +4,7 @@ import { ArrowLeft, Share2, CheckCircle2, Trophy, Swords, Wifi, RefreshCw, Tv, Z
 import { supabase } from '../lib/supabase';
 import { useCricketData } from '../context/DataContext';
 import { formatDateDisplay, formatDecimal } from '../lib/cricketStats';
-import { buildInningsScorecard } from '../lib/liveScoringEngine';
+import { buildInningsScorecard, isPowerOverEnabledForMatch } from '../lib/liveScoringEngine';
 import {
   PlayerLink,
   CategoryPill,
@@ -120,11 +120,16 @@ export function LiveMatchPublicPage() {
     [inningsList, activeInningsTab]
   );
 
+  const powerOverEnabled = useMemo(
+    () => isPowerOverEnabledForMatch(match, maps.categoriesMap),
+    [match, maps.categoriesMap]
+  );
+
   const scorecard = useMemo(() => {
     if (!activeInnings) return null;
     const innDel = deliveries.filter((d) => d.innings_id === activeInnings.id);
-    return buildInningsScorecard(activeInnings, innDel, maps.playersMap);
-  }, [activeInnings, deliveries, maps.playersMap]);
+    return buildInningsScorecard(activeInnings, innDel, maps.playersMap, powerOverEnabled);
+  }, [activeInnings, deliveries, maps.playersMap, powerOverEnabled]);
 
   const yetToBatPlayers = useMemo(() => {
     if (!activeInnings || !scorecard || !match) return [];
@@ -261,7 +266,7 @@ export function LiveMatchPublicPage() {
           {inningsList.map((inn) => {
             const tm = maps.teamsMap.get(inn.batting_team_id);
             const innBalls = deliveries.filter((d) => d.innings_id === inn.id);
-            const sc = buildInningsScorecard(inn, innBalls, maps.playersMap);
+            const sc = buildInningsScorecard(inn, innBalls, maps.playersMap, powerOverEnabled);
             return (
               <button
                 key={inn.id}

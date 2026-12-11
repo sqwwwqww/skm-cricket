@@ -24,9 +24,15 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useCricketData } from '../context/DataContext';
-import { ballsToOversDisplay, formatDecimal } from '../lib/cricketStats';
+import {
+  ballsToOversDisplay,
+  formatDecimal,
+  calculateMatchMvp,
+  formatMvpPoints,
+} from '../lib/cricketStats';
 import {
   WICKET_TYPES,
+  isPowerOverEnabledForMatch,
   buildDeliveryPayload,
   computeNextInningsState,
   buildInningsScorecard,
@@ -319,9 +325,14 @@ export function LiveScoringPage() {
     [deliveries, currentInnings]
   );
 
+  const powerOverEnabled = useMemo(
+    () => isPowerOverEnabledForMatch(match, maps.categoriesMap),
+    [match, maps.categoriesMap]
+  );
+
   const scorecard = useMemo(
-    () => buildInningsScorecard(currentInnings, currentInningsDeliveries, maps.playersMap),
-    [currentInnings, currentInningsDeliveries, maps.playersMap]
+    () => buildInningsScorecard(currentInnings, currentInningsDeliveries, maps.playersMap, powerOverEnabled),
+    [currentInnings, currentInningsDeliveries, maps.playersMap, powerOverEnabled]
   );
 
   // Deduplicated squad list across both teams for MOM dropdown
@@ -339,7 +350,7 @@ export function LiveScoringPage() {
     return [...seen.values()];
   }, [matchPlayers, maps.playersMap, players]);
 
-  // Suggested MOM contenders across BOTH teams (batting & bowling only)
+  // Suggested MOM contenders across BOTH teams using exact SKM MVP points formula
   const suggestedMomContenders = useMemo(() => {
     if (!inningsList.length) return [];
     const byPlayer = new Map();
@@ -353,14 +364,16 @@ export function LiveScoringPage() {
           teamShort: tm?.short_code || tm?.name?.slice(0, 3)?.toUpperCase() || '',
           runs: 0,
           balls: 0,
-          fours: 0,
-          sixes: 0,
           notOut: false,
           batted: false,
           wickets: 0,
+          maidens: 0,
           runsConceded: 0,
           ballsBowled: 0,
           bowled: false,
+          catches: 0,
+          stumpings: 0,
+          runOuts: 0,
         });
       }
       return byPlayer.get(playerId);
@@ -368,7 +381,7 @@ export function LiveScoringPage() {
 
     for (const inn of inningsList) {
       const innDel = deliveries.filter((d) => d.innings_id === inn.id);
-      const sc = buildInningsScorecard(inn, innDel, maps.playersMap);
+      const sc = buildInningsScorecard(inn, innDel, maps.playersMap, powerOverEnabled);
       if (!sc) continue;
 
       for (const b of sc.batters || []) {
@@ -377,8 +390,6 @@ export function LiveScoringPage() {
         entry.batted = true;
         entry.runs += b.runs || 0;
         entry.balls += b.balls || 0;
-        entry.fours += b.fours || 0;
-        entry.sixes += b.sixes || 0;
         if (!b.dismissed) entry.notOut = true;
       }
 
@@ -387,29 +398,23 @@ export function LiveScoringPage() {
         const entry = ensureEntry(bw.playerId, bw.name, inn.bowling_team_id);
         entry.bowled = true;
         entry.wickets += bw.wickets || 0;
+        entry.maidens += bw.maidens || 0;
         entry.runsConceded += bw.runs || 0;
         entry.ballsBowled += bw.balls || 0;
+      }
+
+      for (const d of innDel) {
+        if (!d.is_wicket || !d.fielder_id) continue;
+        const entry = ensureEntry(d.fielder_id, null, inn.bowling_team_id);
+        if (d.wicket_type === 'caught') entry.catches += 1;
+        else if (d.wicket_type === 'stumped') entry.stumpings += 1;
+        else if (d.wicket_type === 'run_out') entry.runOuts += 1;
       }
     }
 
     const scored = [...byPlayer.values()]
       .map((p) => {
-        const sr = p.balls > 0 ? (p.runs / p.balls) * 100 : 0;
-        const econ = p.ballsBowled > 0 ? p.runsConceded / (p.ballsBowled / 6) : 99;
-        const batPts =
-          p.runs * 1.2 +
-          p.fours * 1.5 +
-          p.sixes * 2.5 +
-          (p.runs >= 30 ? 10 : 0) +
-          (p.runs >= 50 ? 15 : 0) +
-          (p.balls >= 6 && sr >= 150 ? 6 : 0);
-        const bowlPts =
-          p.wickets * 22 +
-          (p.wickets >= 3 ? 12 : 0) +
-          (p.wickets >= 4 ? 15 : 0) +
-          (p.ballsBowled >= 6 && econ <= 6.0 ? 8 : 0);
-        const impactScore = Math.round((batPts + bowlPts) * 10) / 10;
-
+        const mvp = calculateMatchMvp(p);
         const parts = [];
         if (p.batted) {
           parts.push(`${p.runs}${p.notOut ? '*' : ''} (${p.balls}b)`);
@@ -417,18 +422,32 @@ export function LiveScoringPage() {
         if (p.bowled && p.ballsBowled > 0) {
           parts.push(`${p.wickets}/${p.runsConceded} (${ballsToOversDisplay(p.ballsBowled)} ov)`);
         }
+        const fParts = [];
+        if (p.catches > 0) fParts.push(`${p.catches}C`);
+        if (p.stumpings > 0) fParts.push(`${p.stumpings}St`);
+        if (p.runOuts > 0) fParts.push(`${p.runOuts}RO`);
+        if (fParts.length > 0) parts.push(fParts.join(' '));
 
         return {
           ...p,
-          impactScore,
+          impactScore: mvp.total,
+          breakdown: mvp.breakdown,
+          tooltipText: mvp.breakdown
+            .map((b) => `${b.label}: ${b.pts > 0 ? `+${formatMvpPoints(b.pts)}` : formatMvpPoints(b.pts)}`)
+            .join('\n'),
           summary: parts.join(' • '),
         };
       })
       .filter((p) => p.impactScore > 0 && p.summary)
       .sort((a, b) => b.impactScore - a.impactScore);
 
-    return scored.slice(0, 6);
-  }, [inningsList, deliveries, maps.playersMap, maps.teamsMap]);
+    if (scored.length === 0) return [];
+    const topScore = scored[0].impactScore;
+    // Smart threshold: only show genuine MOM contenders within 50% of the top performer (max 3)
+    const minContenderScore = topScore * 0.5;
+    const contenders = scored.filter((p) => p.impactScore >= minContenderScore);
+    return contenders.slice(0, 3);
+  }, [inningsList, deliveries, maps.playersMap, maps.teamsMap, powerOverEnabled]);
 
   // Squad lists for batting & bowling teams (fallback to all category players if roster wasn't set yet)
   const getTeamSquad = useCallback(
@@ -504,6 +523,7 @@ export function LiveScoringPage() {
           deliveryParams: nextAction.deliveryParams,
           incomingBatterId: nextAction.incomingBatterId,
           actorEmail: session?.user?.email,
+          powerOverEnabled,
         });
         remaining.shift();
         saveOfflineQueue(matchId, remaining);
@@ -659,6 +679,7 @@ export function LiveScoringPage() {
       matchId,
       innings: activeInn,
       existingDeliveries: activeDeliveries,
+      powerOverEnabled,
       ...paramsWithKey,
     });
     const nextInningsPatch = computeNextInningsState({
@@ -696,7 +717,7 @@ export function LiveScoringPage() {
     const completedAllOvers = nextLegalBalls >= maxLegalBalls;
 
     if (built.overCompleted && !completedAllOvers) {
-      if (built.row.over_number === 3) {
+      if (powerOverEnabled && built.row.over_number === 3) {
         notify('Over 3 completed! Next up is OVER 4 (POWER OVER): Runs ×2, Wicket -5!', 'info');
       } else {
         notify('Over completed! Strike rotated — select the next bowler.', 'info');
@@ -714,6 +735,7 @@ export function LiveScoringPage() {
           deliveryParams: paramsWithKey,
           incomingBatterId,
           actorEmail,
+          powerOverEnabled,
         });
         if (res?.inserted) {
           applyDeliveriesState((prev) =>
@@ -788,6 +810,7 @@ export function LiveScoringPage() {
           innings: activeInn,
           deliveries: activeDeliveries,
           actorEmail,
+          powerOverEnabled,
         });
       } catch (err) {
         notify(err.message, 'error');
@@ -986,7 +1009,7 @@ export function LiveScoringPage() {
   const rrr = targetRuns && ballsRemaining > 0 ? (runsNeeded / (ballsRemaining / 6)) : null;
 
   const currentOverNum = Math.floor((scorecard?.legalBalls || 0) / 6) + 1;
-  const isPowerOver = currentOverNum === 4;
+  const isPowerOver = powerOverEnabled && currentOverNum === 4;
   const currentOverObj = scorecard?.overs.find((o) => o.overNumber === currentOverNum);
 
   return (
@@ -1047,11 +1070,10 @@ export function LiveScoringPage() {
                 type="button"
                 disabled={sponsorBusy}
                 onClick={handleToggleSponsor}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors disabled:opacity-50 ${
-                  broadcastCtrl?.sponsor_active
-                    ? 'bg-rose-600 hover:bg-rose-700 text-white animate-pulse'
-                    : 'bg-amber-500 hover:bg-amber-600 text-slate-950'
-                }`}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors disabled:opacity-50 ${broadcastCtrl?.sponsor_active
+                  ? 'bg-rose-600 hover:bg-rose-700 text-white animate-pulse'
+                  : 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+                  }`}
                 title="Toggle Sponsor Video / Break Card on /overlay/live"
               >
                 {broadcastCtrl?.sponsor_active ? (
@@ -1099,13 +1121,12 @@ export function LiveScoringPage() {
         <ModalPortal>
           <div className="fixed bottom-20 sm:bottom-6 left-1/2 -translate-x-1/2 z-[110] max-w-[92vw] sm:max-w-md pointer-events-auto animate-fade-up">
             <div
-              className={`px-4 py-3 rounded-xl shadow-2xl border text-sm font-medium flex items-center gap-2.5 backdrop-blur-md ${
-                statusMsg.tone === 'error'
-                  ? 'bg-rose-950/95 text-white border-rose-500/50'
-                  : statusMsg.tone === 'warn'
-                    ? 'bg-amber-950/95 text-amber-100 border-amber-500/50'
-                    : 'bg-brand/95 text-white border-accent/50'
-              }`}
+              className={`px-4 py-3 rounded-xl shadow-2xl border text-sm font-medium flex items-center gap-2.5 backdrop-blur-md ${statusMsg.tone === 'error'
+                ? 'bg-rose-950/95 text-white border-rose-500/50'
+                : statusMsg.tone === 'warn'
+                  ? 'bg-amber-950/95 text-amber-100 border-amber-500/50'
+                  : 'bg-brand/95 text-white border-accent/50'
+                }`}
             >
               <span className="flex-1">{statusMsg.text}</span>
               <button
@@ -1371,15 +1392,14 @@ export function LiveScoringPage() {
                   ? '1 run without changing strike (same batter stays on strike)'
                   : `${btn.runs} run${btn.runs !== 1 ? 's' : ''}`
               }
-              className={`min-h-[56px] sm:min-h-[64px] rounded-2xl font-display font-extrabold text-xl transition-all active:scale-95 disabled:opacity-50 shadow-sm border flex flex-col items-center justify-center leading-tight ${
-                btn.runs === 4
-                  ? 'bg-accent hover:bg-accent-hover text-accent-contrast border-accent'
-                  : btn.runs === 6
-                    ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-600'
-                    : btn.keepStrike
-                      ? 'bg-accent/15 hover:bg-accent/25 text-accent-text border-accent/40'
-                      : 'bg-surface hover:bg-surface-hover text-ink border-line'
-              }`}
+              className={`min-h-[56px] sm:min-h-[64px] rounded-2xl font-display font-extrabold text-xl transition-all active:scale-95 disabled:opacity-50 shadow-sm border flex flex-col items-center justify-center leading-tight ${btn.runs === 4
+                ? 'bg-accent hover:bg-accent-hover text-accent-contrast border-accent'
+                : btn.runs === 6
+                  ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-600'
+                  : btn.keepStrike
+                    ? 'bg-accent/15 hover:bg-accent/25 text-accent-text border-accent/40'
+                    : 'bg-surface hover:bg-surface-hover text-ink border-line'
+                }`}
             >
               <span>{btn.label}</span>
               {btn.subLabel && (
@@ -1456,22 +1476,22 @@ export function LiveScoringPage() {
             <div className="flex flex-wrap items-center gap-2">
               {(extraModal.type === 'leg_bye' || extraModal.type === 'penalty'
                 ? [
-                    { n: 1, keepStrike: false },
-                    { n: 2, keepStrike: false },
-                    { n: 3, keepStrike: false },
-                    { n: 4, keepStrike: false },
-                    { n: 5, keepStrike: false },
-                    { n: 6, keepStrike: false },
-                  ]
+                  { n: 1, keepStrike: false },
+                  { n: 2, keepStrike: false },
+                  { n: 3, keepStrike: false },
+                  { n: 4, keepStrike: false },
+                  { n: 5, keepStrike: false },
+                  { n: 6, keepStrike: false },
+                ]
                 : [
-                    { n: 0, keepStrike: false },
-                    { n: 1, keepStrike: false },
-                    { n: 1, keepStrike: true },
-                    { n: 2, keepStrike: false },
-                    { n: 3, keepStrike: false },
-                    { n: 4, keepStrike: false },
-                    { n: 6, keepStrike: false },
-                  ]
+                  { n: 0, keepStrike: false },
+                  { n: 1, keepStrike: false },
+                  { n: 1, keepStrike: true },
+                  { n: 2, keepStrike: false },
+                  { n: 3, keepStrike: false },
+                  { n: 4, keepStrike: false },
+                  { n: 6, keepStrike: false },
+                ]
               ).map((opt, idx) => (
                 <button
                   key={`${opt.n}-${opt.keepStrike ? 'keep' : 'std'}-${idx}`}
@@ -1515,11 +1535,10 @@ export function LiveScoringPage() {
                         : 'Add 1 extra run without changing strike (0 runs added to striker)'
                       : undefined
                   }
-                  className={`min-h-[44px] px-3.5 py-2 rounded-lg text-sm font-bold transition-colors ${
-                    opt.keepStrike
-                      ? 'bg-accent/20 hover:bg-accent/30 text-accent-text border border-accent/40'
-                      : 'bg-accent hover:bg-accent-hover text-accent-contrast'
-                  }`}
+                  className={`min-h-[44px] px-3.5 py-2 rounded-lg text-sm font-bold transition-colors ${opt.keepStrike
+                    ? 'bg-accent/20 hover:bg-accent/30 text-accent-text border border-accent/40'
+                    : 'bg-accent hover:bg-accent-hover text-accent-contrast'
+                    }`}
                 >
                   {extraModal.type === 'wide'
                     ? `WD + ${opt.n}${opt.keepStrike ? ' (Keep Strike)' : ''}`
@@ -1551,22 +1570,20 @@ export function LiveScoringPage() {
               <button
                 type="button"
                 onClick={() => setTimelineTab('overs')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                  timelineTab === 'overs'
-                    ? 'bg-accent text-accent-contrast shadow-sm'
-                    : 'text-ink-muted hover:text-ink'
-                }`}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${timelineTab === 'overs'
+                  ? 'bg-accent text-accent-contrast shadow-sm'
+                  : 'text-ink-muted hover:text-ink'
+                  }`}
               >
                 Over Timeline
               </button>
               <button
                 type="button"
                 onClick={() => setTimelineTab('scorecard')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                  timelineTab === 'scorecard'
-                    ? 'bg-accent text-accent-contrast shadow-sm'
-                    : 'text-ink-muted hover:text-ink'
-                }`}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${timelineTab === 'scorecard'
+                  ? 'bg-accent text-accent-contrast shadow-sm'
+                  : 'text-ink-muted hover:text-ink'
+                  }`}
               >
                 Live Scorecard
               </button>
@@ -1737,7 +1754,7 @@ export function LiveScoringPage() {
               <div className="space-y-1.5 pt-1">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400">
                   <Award className="w-3.5 h-3.5" />
-                  <span>Suggested MOM (Batters &amp; Bowlers)</span>
+                  <span>Suggested MOM (MVP Points)</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {suggestedMomContenders.map((c) => {
@@ -1746,18 +1763,21 @@ export function LiveScoringPage() {
                       <button
                         key={c.playerId}
                         type="button"
+                        title={c.tooltipText}
                         onClick={() => setPomId(selected ? '' : c.playerId)}
-                        className={`text-left px-2.5 py-1.5 rounded-xl border text-xs transition-colors ${
-                          selected
-                            ? 'border-accent bg-accent text-accent-contrast font-bold shadow-sm'
-                            : 'border-line bg-surface-muted hover:bg-surface-hover text-ink'
-                        }`}
+                        className={`text-left px-2.5 py-1.5 rounded-xl border text-xs transition-colors ${selected
+                          ? 'border-accent bg-accent text-accent-contrast font-bold shadow-sm'
+                          : 'border-line bg-surface-muted hover:bg-surface-hover text-ink'
+                          }`}
                       >
-                        <div className="font-bold flex items-center gap-1">
-                          <span>{c.name}</span>
-                          {c.teamShort && (
-                            <span className="text-[10px] opacity-75">({c.teamShort})</span>
-                          )}
+                        <div className="font-bold flex items-center justify-between gap-2">
+                          <span>
+                            {c.name}
+                            {c.teamShort ? ` (${c.teamShort})` : ''}
+                          </span>
+                          <span className="text-[11px] font-extrabold tabular-nums">
+                            {formatMvpPoints(c.impactScore)} pts
+                          </span>
                         </div>
                         <div className="text-[11px] opacity-85 tabular-nums">{c.summary}</div>
                       </button>
@@ -2180,7 +2200,7 @@ export function LiveScoringPage() {
               {suggestedMomContenders.length > 0 && (
                 <div className="space-y-2">
                   <div className="text-xs font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                    Suggested MOM (Top Batters &amp; Bowlers from Both Teams)
+                    Suggested MOM (MVP Formula Across Both Teams)
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {suggestedMomContenders.map((c, idx) => {
@@ -2189,25 +2209,28 @@ export function LiveScoringPage() {
                         <button
                           key={c.playerId}
                           type="button"
+                          title={c.tooltipText}
                           onClick={() => setPomId(selected ? '' : c.playerId)}
-                          className={`text-left p-3 rounded-xl border transition-all ${
-                            selected
-                              ? 'border-accent bg-accent text-accent-contrast shadow-sm'
-                              : 'border-line bg-surface-muted hover:bg-surface-hover text-ink'
-                          }`}
+                          className={`text-left p-3 rounded-xl border transition-all ${selected
+                            ? 'border-accent bg-accent text-accent-contrast shadow-sm'
+                            : 'border-line bg-surface-muted hover:bg-surface-hover text-ink'
+                            }`}
                         >
                           <div className="flex items-center justify-between gap-1.5">
                             <span className="font-bold text-sm truncate">
                               {idx === 0 ? '★ ' : ''}{c.name}
                             </span>
+                            <span className="text-xs font-extrabold tabular-nums shrink-0">
+                              {formatMvpPoints(c.impactScore)} pts
+                            </span>
+                          </div>
+                          <div className="text-xs opacity-90 tabular-nums mt-1 font-medium flex items-center justify-between gap-2">
+                            <span>{c.summary}</span>
                             {c.teamShort && (
                               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-black/15 shrink-0">
                                 {c.teamShort}
                               </span>
                             )}
-                          </div>
-                          <div className="text-xs opacity-90 tabular-nums mt-1 font-medium">
-                            {c.summary}
                           </div>
                         </button>
                       );
@@ -2289,11 +2312,10 @@ export function LiveScoringPage() {
                     setConfirmDialog(null);
                     if (fn) await fn();
                   }}
-                  className={`px-4 py-2 rounded-xl text-sm font-semibold transition-colors disabled:opacity-50 ${
-                    confirmDialog.tone === 'danger'
-                      ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                      : 'bg-accent hover:bg-accent-hover text-accent-contrast'
-                  }`}
+                  className={`px-4 py-2 rounded-xl text-sm font-semibold transition-colors disabled:opacity-50 ${confirmDialog.tone === 'danger'
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                    : 'bg-accent hover:bg-accent-hover text-accent-contrast'
+                    }`}
                 >
                   {confirmDialog.confirmLabel || 'Confirm'}
                 </button>

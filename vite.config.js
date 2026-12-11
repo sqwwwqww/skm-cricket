@@ -10,13 +10,13 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        manualChunks:
+        manualChunks: {
           'react-vendor': ['react', 'react-dom', 'react-router-dom'],
-        'supabase-vendor': ['@supabase/supabase-js'],
-        'charts-vendor': ['recharts'],
-        'icons-vendor': ['lucide-react'],
+          'supabase-vendor': ['@supabase/supabase-js'],
+          'charts-vendor': ['recharts'],
+          'icons-vendor': ['lucide-react'],
+        },
       },
     },
   },
-},
 });

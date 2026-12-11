@@ -311,3 +311,124 @@ export function computeSummaryKPIs(
   };
 }
 
+export function formatMvpPoints(val) {
+  const num = Math.round((Number(val) || 0) * 10) / 10;
+  return Number.isInteger(num) ? String(num) : num.toFixed(1);
+}
+
+export function getEconomyMvpPoints(runsConceded, ballsBowled) {
+  if (!ballsBowled || ballsBowled <= 0) {
+    return { points: 0, econ: null, label: null };
+  }
+  const overs = ballsBowled / 6;
+  const econ = runsConceded / overs;
+  if (econ < 6) return { points: 20, econ, label: `< 6 RPO (${econ.toFixed(2)})` };
+  if (econ === 6) return { points: 15, econ, label: `6.00 RPO (1–6 tier)` };
+  if (econ <= 8) return { points: 10, econ, label: `1–8 RPO (${econ.toFixed(2)})` };
+  if (econ <= 10) return { points: 5, econ, label: `1–10 RPO (${econ.toFixed(2)})` };
+  if (econ <= 15) return { points: -5, econ, label: `10–15 RPO (${econ.toFixed(2)})` };
+  if (econ <= 20) return { points: -10, econ, label: `15–20 RPO (${econ.toFixed(2)})` };
+  return { points: -15, econ, label: `20+ RPO (${econ.toFixed(2)})` };
+}
+
+/**
+ * Compute per-match SKM MVP points and exact calculation breakdown.
+ * Supports both snake_case DB rows (player_match_stats) and camelCase objects.
+ */
+export function calculateMatchMvp(row) {
+  const runs = Number(row?.runs ?? 0);
+  const wickets = Number(row?.wickets ?? 0);
+  const maidens = Number(row?.maidens ?? 0);
+  const ballsBowled = Number(row?.balls_bowled ?? row?.ballsBowled ?? 0);
+  const runsConceded = Number(row?.runs_conceded ?? row?.runsConceded ?? 0);
+  const catches = Number(row?.catches ?? 0);
+  const stumpings = Number(row?.stumpings ?? 0);
+  const runOuts = Number(row?.run_outs ?? row?.runOuts ?? 0);
+
+  const runPts = Math.round((runs / 2.5) * 10) / 10;
+  const milestonePts = runs >= 100 ? 50 : runs >= 50 ? 30 : 0;
+  const wicketPts = wickets * 30;
+  const maidenPts = maidens * 40;
+  const catchPts = catches * 20;
+  const stumpingPts = stumpings * 20;
+  const runOutPts = runOuts * 30;
+  const econInfo = getEconomyMvpPoints(runsConceded, ballsBowled);
+  const econPts = econInfo.points;
+
+  const breakdown = [];
+  if (runs > 0) breakdown.push({ key: 'runs', label: `Runs (${runs} ÷ 2.5)`, pts: runPts });
+  if (milestonePts > 0) {
+    breakdown.push({
+      key: 'milestone',
+      label: runs >= 100 ? '100+ Score Bonus' : '50+ Score Bonus',
+      pts: milestonePts,
+    });
+  }
+  if (wickets > 0) breakdown.push({ key: 'wickets', label: `Wickets (${wickets} × 30)`, pts: wicketPts });
+  if (maidens > 0) breakdown.push({ key: 'maidens', label: `Maidens (${maidens} × 40)`, pts: maidenPts });
+  if (ballsBowled > 0) breakdown.push({ key: 'economy', label: `Economy ${econInfo.label}`, pts: econPts });
+  if (catches > 0) breakdown.push({ key: 'catches', label: `Catches (${catches} × 20)`, pts: catchPts });
+  if (stumpings > 0) breakdown.push({ key: 'stumpings', label: `Stumpings (${stumpings} × 20)`, pts: stumpingPts });
+  if (runOuts > 0) breakdown.push({ key: 'runOuts', label: `Run-outs (${runOuts} × 30)`, pts: runOutPts });
+
+  const total = Math.round(
+    (runPts + milestonePts + wicketPts + maidenPts + econPts + catchPts + stumpingPts + runOutPts) * 10
+  ) / 10;
+
+  return {
+    total,
+    breakdown,
+    components: {
+      runPts,
+      milestonePts,
+      wicketPts,
+      maidenPts,
+      econPts,
+      catchPts,
+      stumpingPts,
+      runOutPts,
+    },
+  };
+}
+
+/**
+ * Aggregate per-match MVP objects across matches (used for Career & Season totals).
+ */
+export function summarizeMvpBreakdowns(matchMvpResults) {
+  const sums = {
+    runPts: 0,
+    milestonePts: 0,
+    wicketPts: 0,
+    maidenPts: 0,
+    econPts: 0,
+    catchPts: 0,
+    stumpingPts: 0,
+    runOutPts: 0,
+  };
+  let total = 0;
+
+  for (const res of matchMvpResults) {
+    total += res.total;
+    for (const k of Object.keys(sums)) {
+      sums[k] += res.components[k] || 0;
+    }
+  }
+
+  const round1 = (v) => Math.round(v * 10) / 10;
+  const breakdown = [];
+  if (sums.runPts !== 0) breakdown.push({ key: 'runs', label: 'Batting Runs (÷ 2.5)', pts: round1(sums.runPts) });
+  if (sums.milestonePts !== 0) breakdown.push({ key: 'milestone', label: '50+ / 100+ Bonuses', pts: round1(sums.milestonePts) });
+  if (sums.wicketPts !== 0) breakdown.push({ key: 'wickets', label: 'Wickets (× 30)', pts: round1(sums.wicketPts) });
+  if (sums.maidenPts !== 0) breakdown.push({ key: 'maidens', label: 'Maidens (× 40)', pts: round1(sums.maidenPts) });
+  if (sums.econPts !== 0) breakdown.push({ key: 'economy', label: 'Economy Bonuses / Penalties', pts: round1(sums.econPts) });
+  if (sums.catchPts !== 0) breakdown.push({ key: 'catches', label: 'Catches (× 20)', pts: round1(sums.catchPts) });
+  if (sums.stumpingPts !== 0) breakdown.push({ key: 'stumpings', label: 'Stumpings (× 20)', pts: round1(sums.stumpingPts) });
+  if (sums.runOutPts !== 0) breakdown.push({ key: 'runOuts', label: 'Run-outs (× 30)', pts: round1(sums.runOutPts) });
+
+  return {
+    total: round1(total),
+    breakdown,
+  };
+}
+
+

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Search,
@@ -16,6 +16,8 @@ import {
   ArrowLeftRight,
   Pencil,
   Trash2,
+  GripVertical,
+  RotateCcw,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useCricketData } from '../context/DataContext';
@@ -52,6 +54,15 @@ function canDeleteMatch(m) {
   if (!m.season || m.season.status === 'historical') return false;
   if (HISTORICAL_ARCHIVE_SLUGS.has((m.season.slug || '').toLowerCase())) return false;
   return true;
+}
+
+function buildRenumberedTitle(title, newNum) {
+  if (!title) return `Match ${newNum}`;
+  if (/\bfinal\b/i.test(title)) return title;
+  if (/\bmatch\s+\d+\b/i.test(title)) {
+    return title.replace(/\bmatch\s+\d+\b/i, `Match ${newNum}`);
+  }
+  return title;
 }
 
 function QuickScorecardPanel({ match, maps, onClose }) {
@@ -330,6 +341,69 @@ export function MatchesPage() {
   const [matchSearch, setMatchSearch] = useState('');
   const [selectedMatchId, setSelectedMatchId] = useState(searchParams.get('match') || null);
   const [statusFilter, setStatusFilter] = useState('all');
+  const [customOrder, setCustomOrder] = useState(() => {
+    try {
+      const raw = localStorage.getItem('skm_matches_custom_order');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [matchNumberOverrides, setMatchNumberOverrides] = useState(() => {
+    try {
+      const raw = localStorage.getItem('skm_matches_number_overrides');
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+  const [draggedMatchId, setDraggedMatchId] = useState(null);
+  const [dragOverMatchId, setDragOverMatchId] = useState(null);
+  const [dragOverPos, setDragOverPos] = useState('before');
+  const touchHoldTimerRef = useRef(null);
+  const touchStartPosRef = useRef({ x: 0, y: 0 });
+  const touchDraggingIdRef = useRef(null);
+  const suppressNextClickRef = useRef(false);
+  const dragPointerPosRef = useRef({ x: null, y: null });
+
+  useEffect(() => {
+    if (!draggedMatchId) {
+      dragPointerPosRef.current = { x: null, y: null };
+      return undefined;
+    }
+
+    const onWindowDragOver = (e) => {
+      dragPointerPosRef.current = { x: e.clientX, y: e.clientY };
+    };
+    window.addEventListener('dragover', onWindowDragOver);
+
+    let rafId = null;
+    const edgeZone = 120;
+    const tick = () => {
+      const { y } = dragPointerPosRef.current;
+      if (typeof y === 'number' && y > 0) {
+        if (y < edgeZone) {
+          const speed = Math.max(4, Math.round(((edgeZone - y) / edgeZone) * 20));
+          window.scrollBy(0, -speed);
+        } else if (y > window.innerHeight - edgeZone) {
+          const speed = Math.max(
+            4,
+            Math.round(((y - (window.innerHeight - edgeZone)) / edgeZone) * 20)
+          );
+          window.scrollBy(0, speed);
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+
+    return () => {
+      window.removeEventListener('dragover', onWindowDragOver);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [draggedMatchId]);
 
   // Schedule New Match / Edit Scheduled Match Modal state
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -718,8 +792,11 @@ export function MatchesPage() {
         const teamA = maps.teamsMap.get(m.team_a_id);
         const teamB = maps.teamsMap.get(m.team_b_id);
         const normalizedStatus = m.status === 'scheduled' ? 'upcoming' : m.status;
+        const override = matchNumberOverrides[m.id];
         return {
           ...m,
+          match_number: override?.match_number ?? m.match_number,
+          title: override?.title ?? m.title,
           normalizedStatus,
           season,
           category,
@@ -779,8 +856,107 @@ export function MatchesPage() {
       return (a.match_number || 0) - (b.match_number || 0);
     });
 
+    if (customOrder.length > 0) {
+      const orderMap = new Map(customOrder.map((id, idx) => [id, idx]));
+      sorted.sort((a, b) => {
+        const ia = orderMap.get(a.id);
+        const ib = orderMap.get(b.id);
+        if (ia !== undefined && ib !== undefined) return ia - ib;
+        if (ia !== undefined) return -1;
+        if (ib !== undefined) return 1;
+        return 0;
+      });
+    }
+
     return { allEnrichedMatches: baseMapped, statusCounts: counts, enrichedMatches: sorted };
-  }, [filteredMatches, stats, matchInnings, maps, matchSearch, statusFilter]);
+  }, [filteredMatches, stats, matchInnings, maps, matchSearch, statusFilter, customOrder, matchNumberOverrides]);
+
+  const reorderMatches = async (sourceId, targetId, position = 'before') => {
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    const visibleIds = enrichedMatches.map((m) => m.id);
+    const visibleSet = new Set(visibleIds);
+    const hiddenCustomIds = customOrder.filter((id) => !visibleSet.has(id));
+    const combined = [...visibleIds, ...hiddenCustomIds].filter((id) => id !== sourceId);
+    const targetIdx = combined.indexOf(targetId);
+    if (targetIdx === -1) return;
+    const insertIdx = position === 'after' ? targetIdx + 1 : targetIdx;
+    combined.splice(insertIdx, 0, sourceId);
+    setCustomOrder(combined);
+    try {
+      localStorage.setItem('skm_matches_custom_order', JSON.stringify(combined));
+    } catch {
+      // ignore storage errors
+    }
+
+    // Recompute sequential match numbers within each (season, category, active/completed) bucket
+    const matchById = new Map(enrichedMatches.map((m) => [m.id, m]));
+    const reorderedVisible = combined.map((id) => matchById.get(id)).filter(Boolean);
+    const buckets = new Map();
+    for (const m of reorderedVisible) {
+      const statusGroup = m.normalizedStatus === 'completed' ? 'completed' : 'active';
+      const bucketKey = `${m.season_id || ''}::${m.category_id || ''}::${statusGroup}`;
+      if (!buckets.has(bucketKey)) buckets.set(bucketKey, []);
+      buckets.get(bucketKey).push(m);
+    }
+
+    const nextOverrides = { ...matchNumberOverrides };
+    const dbUpdates = [];
+    for (const groupMatches of buckets.values()) {
+      const nums = groupMatches
+        .map((m) => Number(m.match_number))
+        .filter((n) => Number.isFinite(n) && n > 0)
+        .sort((a, b) => a - b);
+      const minNum = nums.length > 0 ? nums[0] : 1;
+
+      groupMatches.forEach((m, idx) => {
+        // Preserve unique ascending pool if available, else sequential from minNum
+        const newNum = nums.length === groupMatches.length && new Set(nums).size === nums.length
+          ? nums[idx]
+          : minNum + idx;
+        const newTitle = buildRenumberedTitle(m.title, newNum);
+        if (m.match_number !== newNum || m.title !== newTitle) {
+          nextOverrides[m.id] = { match_number: newNum, title: newTitle };
+          dbUpdates.push({ id: m.id, match_number: newNum, title: newTitle });
+        }
+      });
+    }
+
+    if (dbUpdates.length > 0) {
+      setMatchNumberOverrides(nextOverrides);
+      try {
+        localStorage.setItem('skm_matches_number_overrides', JSON.stringify(nextOverrides));
+      } catch {
+        // ignore storage errors
+      }
+
+      if (session) {
+        try {
+          await Promise.all(
+            dbUpdates.map((u) =>
+              supabase
+                .from('matches')
+                .update({ match_number: u.match_number, title: u.title })
+                .eq('id', u.id)
+            )
+          );
+          await silentReload();
+        } catch (err) {
+          console.error('Failed to persist renumbered matches:', err);
+        }
+      }
+    }
+  };
+
+  const resetCustomOrder = () => {
+    setCustomOrder([]);
+    setMatchNumberOverrides({});
+    try {
+      localStorage.removeItem('skm_matches_custom_order');
+      localStorage.removeItem('skm_matches_number_overrides');
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const selectedMatch = useMemo(
     () => allEnrichedMatches.find((m) => m.id === selectedMatchId) || null,
@@ -832,29 +1008,43 @@ export function MatchesPage() {
       <FilterBar showMatch={false} />
 
       {/* Status Filter Pills */}
-      <div className="flex flex-wrap gap-2">
-        {STATUS_FILTERS.map((sf) => (
-          <button
-            key={sf.id}
-            onClick={() => setStatusFilter(sf.id)}
-            className={`px-3.5 py-1.5 rounded-xl text-sm font-medium transition-all inline-flex items-center gap-1.5 ${
-              statusFilter === sf.id
-                ? 'bg-accent text-accent-contrast shadow-sm'
-                : 'bg-surface border border-line text-ink-muted hover:text-ink hover:bg-surface-hover'
-            }`}
-          >
-            <span>{sf.label}</span>
-            <span
-              className={`px-1.5 py-0.5 rounded-md text-[11px] font-bold tabular-nums ${
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-2">
+          {STATUS_FILTERS.map((sf) => (
+            <button
+              key={sf.id}
+              onClick={() => setStatusFilter(sf.id)}
+              className={`px-3.5 py-1.5 rounded-xl text-sm font-medium transition-all inline-flex items-center gap-1.5 ${
                 statusFilter === sf.id
-                  ? 'bg-black/15 text-accent-contrast'
-                  : 'bg-surface-muted text-ink-muted'
+                  ? 'bg-accent text-accent-contrast shadow-sm'
+                  : 'bg-surface border border-line text-ink-muted hover:text-ink hover:bg-surface-hover'
               }`}
             >
-              {statusCounts[sf.id] ?? 0}
-            </span>
+              <span>{sf.label}</span>
+              <span
+                className={`px-1.5 py-0.5 rounded-md text-[11px] font-bold tabular-nums ${
+                  statusFilter === sf.id
+                    ? 'bg-black/15 text-accent-contrast'
+                    : 'bg-surface-muted text-ink-muted'
+                }`}
+              >
+                {statusCounts[sf.id] ?? 0}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        {customOrder.length > 0 && (
+          <button
+            type="button"
+            onClick={resetCustomOrder}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-surface border border-line text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors"
+            title="Restore default match order"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset Order</span>
           </button>
-        ))}
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -866,15 +1056,111 @@ export function MatchesPage() {
               const active = selectedMatch?.id === m.id;
               const isLive = m.normalizedStatus === 'live';
               const isUpcoming = m.normalizedStatus === 'upcoming';
+              const isDragging = draggedMatchId === m.id;
+              const isDragTarget = dragOverMatchId === m.id && draggedMatchId !== m.id;
               return (
                 <div
                   key={m.id}
+                  data-match-card-id={m.id}
+                  draggable
+                  onDragStart={(e) => {
+                    setDraggedMatchId(m.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', m.id);
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (!draggedMatchId || draggedMatchId === m.id) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const pos = e.clientY - rect.top > rect.height / 2 ? 'after' : 'before';
+                    if (dragOverMatchId !== m.id || dragOverPos !== pos) {
+                      setDragOverMatchId(m.id);
+                      setDragOverPos(pos);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const srcId = draggedMatchId || e.dataTransfer.getData('text/plain');
+                    if (srcId && srcId !== m.id) {
+                      reorderMatches(srcId, m.id, dragOverPos);
+                    }
+                    setDraggedMatchId(null);
+                    setDragOverMatchId(null);
+                  }}
+                  onDragEnd={() => {
+                    setDraggedMatchId(null);
+                    setDragOverMatchId(null);
+                  }}
+                  onTouchStart={(e) => {
+                    if (e.target.closest('button, a, input, select')) return;
+                    const touch = e.touches[0];
+                    if (!touch) return;
+                    touchStartPosRef.current = { x: touch.clientX, y: touch.clientY };
+                    if (touchHoldTimerRef.current) clearTimeout(touchHoldTimerRef.current);
+                    touchHoldTimerRef.current = setTimeout(() => {
+                      touchDraggingIdRef.current = m.id;
+                      suppressNextClickRef.current = true;
+                      setDraggedMatchId(m.id);
+                      navigator.vibrate?.(15);
+                    }, 260);
+                  }}
+                  onTouchMove={(e) => {
+                    const touch = e.touches[0];
+                    if (!touch) return;
+                    if (!touchDraggingIdRef.current) {
+                      const dx = Math.abs(touch.clientX - touchStartPosRef.current.x);
+                      const dy = Math.abs(touch.clientY - touchStartPosRef.current.y);
+                      if (dx > 8 || dy > 8) {
+                        clearTimeout(touchHoldTimerRef.current);
+                      }
+                      return;
+                    }
+                    e.preventDefault();
+                    dragPointerPosRef.current = { x: touch.clientX, y: touch.clientY };
+                    const el = document.elementFromPoint(touch.clientX, touch.clientY);
+                    const cardEl = el?.closest?.('[data-match-card-id]');
+                    const targetId = cardEl?.getAttribute('data-match-card-id');
+                    if (targetId && targetId !== touchDraggingIdRef.current) {
+                      const rect = cardEl.getBoundingClientRect();
+                      const pos = touch.clientY - rect.top > rect.height / 2 ? 'after' : 'before';
+                      setDragOverMatchId(targetId);
+                      setDragOverPos(pos);
+                    }
+                  }}
+                  onTouchEnd={() => {
+                    clearTimeout(touchHoldTimerRef.current);
+                    if (touchDraggingIdRef.current) {
+                      if (dragOverMatchId && dragOverMatchId !== touchDraggingIdRef.current) {
+                        reorderMatches(touchDraggingIdRef.current, dragOverMatchId, dragOverPos);
+                      }
+                      touchDraggingIdRef.current = null;
+                      setDraggedMatchId(null);
+                      setDragOverMatchId(null);
+                    }
+                  }}
+                  onTouchCancel={() => {
+                    clearTimeout(touchHoldTimerRef.current);
+                    touchDraggingIdRef.current = null;
+                    setDraggedMatchId(null);
+                    setDragOverMatchId(null);
+                  }}
                   onClick={() => {
+                    if (suppressNextClickRef.current) {
+                      suppressNextClickRef.current = false;
+                      return;
+                    }
                     setSelectedMatchId(m.id);
                     setSearchParams({ match: m.id });
                   }}
-                  className={`cursor-pointer analytics-card p-4 sm:p-5 transition-all ${
-                    isLive
+                  className={`cursor-pointer analytics-card p-4 sm:p-5 transition-all select-none ${
+                    isDragging
+                      ? 'opacity-50 scale-[0.99] ring-2 ring-accent/60'
+                      : isDragTarget
+                      ? dragOverPos === 'before'
+                        ? 'border-t-4 border-t-accent ring-1 ring-accent/40'
+                        : 'border-b-4 border-b-accent ring-1 ring-accent/40'
+                      : isLive
                       ? 'border-emerald-500/70 ring-1 ring-emerald-500/40'
                       : active
                       ? 'ring-2 ring-accent border-accent'
@@ -884,6 +1170,12 @@ export function MatchesPage() {
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
+                        <span
+                          className="inline-flex items-center text-ink-muted/60 hover:text-ink cursor-grab active:cursor-grabbing shrink-0"
+                          title="Hold & drag to move match up or down"
+                        >
+                          <GripVertical className="w-4 h-4" />
+                        </span>
                         <span className="font-display font-bold text-sm sm:text-base text-ink">
                           {m.title}
                         </span>

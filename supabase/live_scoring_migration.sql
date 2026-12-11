@@ -239,7 +239,7 @@ BEGIN
         OR EXISTS (SELECT 1 FROM public.match_innings mi WHERE mi.match_id = p_match_id AND (mi.striker_id = p.player_id OR mi.non_striker_id = p.player_id))
       ) AS did_bat,
       COALESCE(SUM(be.runs_off_bat) FILTER (WHERE be.striker_id = p.player_id), 0)::int AS runs,
-      COALESCE(COUNT(*) FILTER (WHERE be.striker_id = p.player_id AND be.delivery_type NOT IN ('wide', 'penalty')), 0)::int AS balls_faced,
+      COALESCE(COUNT(*) FILTER (WHERE be.striker_id = p.player_id AND be.delivery_type NOT IN ('wide', 'penalty', 'no_pace')), 0)::int AS balls_faced,
       COALESCE(COUNT(*) FILTER (WHERE be.striker_id = p.player_id AND be.is_four), 0)::int AS fours,
       COALESCE(COUNT(*) FILTER (WHERE be.striker_id = p.player_id AND be.is_six), 0)::int AS sixes,
       BOOL_OR(be.is_wicket AND be.dismissed_player_id = p.player_id) AS dismissed

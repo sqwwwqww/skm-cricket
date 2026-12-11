@@ -21,8 +21,16 @@ export const WICKET_TYPES = [
   { id: 'other', label: 'Other', needsFielder: false, bowlerCredit: false },
 ];
 
-export function formatBallBadge(d) {
-  const isPowerOver = d.over_number === 4;
+export function isPowerOverEnabledForMatch(match, categoriesMap = null) {
+  if (!match) return true;
+  const cat = categoriesMap?.get(match.category_id);
+  const label = (cat?.slug || cat?.name || '').toLowerCase();
+  if (label) return label !== 'kids';
+  return !/\bkids\b/i.test(match.title || '');
+}
+
+export function formatBallBadge(d, powerOverEnabled = true) {
+  const isPowerOver = powerOverEnabled && d.over_number === 4;
   if (d.is_wicket) {
     if (isPowerOver) return d.runs_off_bat > 0 ? `${d.runs_off_bat}+W-5` : 'W (-5)';
     return d.runs_off_bat > 0 ? `${d.runs_off_bat}+W` : 'W';
@@ -58,6 +66,7 @@ export function buildDeliveryPayload({
   fielderId = null,
   keepStrike = false,
   idempotencyKey,
+  powerOverEnabled = true,
 }) {
   const legalBallsBefore = existingDeliveries.filter((d) => d.is_legal_delivery).length;
   const maxSeq = existingDeliveries.reduce((m, d) => Math.max(m, d.sequence_number || 0), 0);
@@ -68,8 +77,8 @@ export function buildDeliveryPayload({
   const overNumber = Math.floor(legalBallsBefore / 6) + 1;
   const ballNumber = (legalBallsBefore % 6) + (isLegal ? 1 : 0);
 
-  // Over 4 is the Power Over: all runs scored are doubled (x2), and any wicket subtracts 5 from team total
-  const isPowerOver = overNumber === 4;
+  // Over 4 is the Power Over (disabled for Kids): all runs doubled (x2), and any wicket subtracts 5
+  const isPowerOver = powerOverEnabled && overNumber === 4;
   const multiplier = isPowerOver ? 2 : 1;
   const baseRunsOffBat = runsOffBat || 0;
   const baseExtraRuns = extraRuns || 0;
@@ -164,11 +173,13 @@ export async function recordDeliveryInSupabase({
   deliveryParams,
   incomingBatterId = null,
   actorEmail = null,
+  powerOverEnabled = true,
 }) {
   const built = buildDeliveryPayload({
     matchId,
     innings,
     existingDeliveries,
+    powerOverEnabled,
     ...deliveryParams,
   });
 
@@ -189,7 +200,7 @@ export async function recordDeliveryInSupabase({
       delivery_id: inserted.id,
       action: 'record_delivery',
       actor_email: actorEmail,
-      details: { badge: formatBallBadge(built.row), over: built.row.over_number, ball: built.row.ball_number },
+      details: { badge: formatBallBadge(built.row, powerOverEnabled), over: built.row.over_number, ball: built.row.ball_number },
     }),
   ]);
   if (innErr) throw innErr;
@@ -200,7 +211,7 @@ export async function recordDeliveryInSupabase({
   return { inserted, overCompleted: built.overCompleted };
 }
 
-export async function undoLastDeliveryInSupabase({ matchId, innings, deliveries, actorEmail }) {
+export async function undoLastDeliveryInSupabase({ matchId, innings, deliveries, actorEmail, powerOverEnabled = true }) {
   if (!deliveries || deliveries.length === 0) return null;
   const sorted = [...deliveries].sort((a, b) => (a.sequence_number || 0) - (b.sequence_number || 0));
   const last = sorted[sorted.length - 1];
@@ -229,7 +240,7 @@ export async function undoLastDeliveryInSupabase({ matchId, innings, deliveries,
       delivery_id: isTemp ? null : last.id,
       action: 'undo_delivery',
       actor_email: actorEmail,
-      details: { undoneBadge: formatBallBadge(last), over: last.over_number, ball: last.ball_number },
+      details: { undoneBadge: formatBallBadge(last, powerOverEnabled), over: last.over_number, ball: last.ball_number },
     }),
   ]);
 
@@ -317,7 +328,7 @@ export function saveOfflineQueue(matchId, queue) {
 }
 
 // Build complete batting, bowling, FOW, partnership, over-by-over scorecard from deliveries
-export function buildInningsScorecard(innings, deliveries, playersMap) {
+export function buildInningsScorecard(innings, deliveries, playersMap, powerOverEnabled = true) {
   if (!innings) return null;
   const sorted = [...deliveries].sort((a, b) => (a.sequence_number || 0) - (b.sequence_number || 0));
 
@@ -384,7 +395,9 @@ export function buildInningsScorecard(innings, deliveries, playersMap) {
     if (d.non_striker_id) ensureBatter(d.non_striker_id);
     if (sb) {
       sb.runs += d.runs_off_bat || 0;
-      if (d.delivery_type !== 'wide' && d.delivery_type !== 'penalty') sb.balls += 1;
+      if (d.delivery_type !== 'wide' && d.delivery_type !== 'penalty' && d.delivery_type !== 'no_pace') {
+        sb.balls += 1;
+      }
       if (d.is_four) sb.fours += 1;
       if (d.is_six) sb.sixes += 1;
     }
@@ -447,7 +460,7 @@ export function buildInningsScorecard(innings, deliveries, playersMap) {
       oversGrouped.set(d.over_number, { overNumber: d.over_number, balls: [], runs: 0, wickets: 0, bowlerId: d.bowler_id });
     }
     const ov = oversGrouped.get(d.over_number);
-    ov.balls.push({ ...d, badge: formatBallBadge(d) });
+    ov.balls.push({ ...d, badge: formatBallBadge(d, powerOverEnabled) });
     ov.runs += d.total_runs_on_ball || 0;
     if (d.is_wicket) ov.wickets += 1;
   }
