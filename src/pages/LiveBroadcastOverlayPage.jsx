@@ -61,6 +61,12 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
   const [broadcastCtrl, setBroadcastCtrl] = useState(null);
   const [tickerCtrl, setTickerCtrl] = useState(null);
   const [dismissedTriggerAt, setDismissedTriggerAt] = useState(null);
+  const [dismissedTickerAt, setDismissedTickerAt] = useState(null);
+
+  const DEFAULT_TICKER_TEXT =
+    'Harshil Sanghvi • PJayantkumar Ratilal Shah • Hema Shah • Chandrakant shah (Kaka) • Pratik Shah • Nilesh Kothari • Gajendra Chaturvedi • Atish Devani • Mayank Sanghvi • Well Wisher • Praful Jotangia • Well Wisher • Hitesh Asher • Well Wisher Overseas • Ravindra PAL • Khush Gohil • Jignesh Mehta • Upesh Desai • Hardik Mehta • Parin Vora • Well Wisher (Cold Drink) • Ravi Vishwakarma • Nandlal Bhai • Well Wisher Overseas • Jaideep • Vaibhav Shah • Harshil Sanghvi • Chandresh Sanghvi • Paresh Damania • Rajendra Salvi • Pradeep Bhai';
+  const OLD_PLACEHOLDER_TICKER =
+    'ABC • DEF • FGH • IJK • LMN • Official SKM Society Cricket Sponsors';
 
   const loadBroadcastControl = useCallback(async () => {
     const { data, error } = await supabase
@@ -325,10 +331,40 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
     Boolean(broadcastCtrl?.sponsor_active) &&
     broadcastCtrl?.updated_at !== dismissedTriggerAt;
   const isSplitSponsor = showSponsorOverlay && broadcastCtrl?.display_mode !== 'corner';
-  const showTicker = Boolean(tickerCtrl?.sponsor_active);
+  const showTicker =
+    Boolean(tickerCtrl?.sponsor_active) &&
+    tickerCtrl?.updated_at !== dismissedTickerAt;
+  const rawTickerTitle = tickerCtrl?.sponsor_title?.trim();
   const tickerText =
-    tickerCtrl?.sponsor_title?.trim() ||
-    'ABC • DEF • FGH • IJK • LMN • Official SKM Society Cricket Sponsors';
+    !rawTickerTitle || rawTickerTitle === OLD_PLACEHOLDER_TICKER
+      ? DEFAULT_TICKER_TEXT
+      : rawTickerTitle;
+
+  const handleSponsorVideoEnded = useCallback(async () => {
+    const triggerTs = broadcastCtrl?.updated_at;
+    setDismissedTriggerAt(triggerTs);
+    try {
+      await supabase
+        .from('broadcast_controls')
+        .update({ sponsor_active: false, updated_at: new Date().toISOString() })
+        .eq('id', 'global');
+    } catch {
+      // ignore if anon lacks RLS update permission; LiveScoringPage timer also resets it
+    }
+  }, [broadcastCtrl?.updated_at]);
+
+  const handleTickerEnded = useCallback(async () => {
+    const triggerTs = tickerCtrl?.updated_at;
+    setDismissedTickerAt(triggerTs);
+    try {
+      await supabase
+        .from('broadcast_controls')
+        .update({ sponsor_active: false, updated_at: new Date().toISOString() })
+        .eq('id', 'ticker');
+    } catch {
+      // ignore if anon lacks RLS update permission; LiveScoringPage timer also resets it
+    }
+  }, [tickerCtrl?.updated_at]);
 
   const splitContainerStyle = {
     bottom: hasCustomBottom ? `${bottomPx}px` : undefined,
@@ -355,7 +391,7 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
             autoPlay
             playsInline
             muted
-            onEnded={() => setDismissedTriggerAt(broadcastCtrl.updated_at)}
+            onEnded={handleSponsorVideoEnded}
             className="w-full h-full object-contain bg-black"
           />
         ) : (
@@ -381,7 +417,7 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
             autoPlay
             playsInline
             muted
-            loop
+            onEnded={handleSponsorVideoEnded}
             className="w-full aspect-video object-cover rounded-xl border-2 border-amber-400 shadow-2xl bg-black"
           />
         ) : (
@@ -408,9 +444,12 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
         Sponsors
       </div>
       <div className="flex-1 overflow-hidden relative">
-        <div className="animate-skm-ticker text-[11px] sm:text-xs font-bold tracking-wide text-amber-200 whitespace-nowrap">
-          <span className="pr-12">{tickerText}</span>
-          <span className="pr-12" aria-hidden="true">{tickerText}</span>
+        <div
+          key={tickerCtrl?.updated_at || 'ticker'}
+          onAnimationEnd={handleTickerEnded}
+          className="animate-skm-ticker-once text-[11px] sm:text-xs font-bold tracking-wide text-amber-200 whitespace-nowrap"
+        >
+          <span>{tickerText}</span>
         </div>
       </div>
     </div>

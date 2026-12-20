@@ -117,7 +117,11 @@ export function LiveScoringPage() {
   const [completeModalOpen, setCompleteModalOpen] = useState(false);
 
   // Live Broadcast Sponsor Break & Bottom Ticker controls (synced to /overlay/live via Supabase Realtime)
-  const DEFAULT_TICKER_TEXT = 'ABC • DEF • FGH • IJK • LMN • Official SKM Society Cricket Sponsors';
+  const DEFAULT_TICKER_TEXT =
+    'Harshil Sanghvi • PJayantkumar Ratilal Shah • Hema Shah • Chandrakant shah (Kaka) • Pratik Shah • Nilesh Kothari • Gajendra Chaturvedi • Atish Devani • Mayank Sanghvi • Well Wisher • Praful Jotangia • Well Wisher • Hitesh Asher • Well Wisher Overseas • Ravindra PAL • Khush Gohil • Jignesh Mehta • Upesh Desai • Hardik Mehta • Parin Vora • Well Wisher (Cold Drink) • Ravi Vishwakarma • Nandlal Bhai • Well Wisher Overseas • Jaideep • Vaibhav Shah • Harshil Sanghvi • Chandresh Sanghvi • Paresh Damania • Rajendra Salvi • Pradeep Bhai';
+  const OLD_PLACEHOLDER_TICKER =
+    'ABC • DEF • FGH • IJK • LMN • Official SKM Society Cricket Sponsors';
+  const TICKER_DURATION_MS = 45000;
   const [broadcastCtrl, setBroadcastCtrl] = useState({
     sponsor_active: false,
     sponsor_title: 'Official Tournament Sponsor',
@@ -147,7 +151,14 @@ export function LiveScoringPage() {
       const globalRow = data.find((r) => r.id === 'global');
       const tickerRow = data.find((r) => r.id === 'ticker');
       if (globalRow) setBroadcastCtrl(globalRow);
-      if (tickerRow) setTickerCtrl(tickerRow);
+      if (tickerRow) {
+        const rawTitle = tickerRow.sponsor_title?.trim();
+        setTickerCtrl({
+          ...tickerRow,
+          sponsor_title:
+            !rawTitle || rawTitle === OLD_PLACEHOLDER_TICKER ? DEFAULT_TICKER_TEXT : rawTitle,
+        });
+      }
     }
   }, []);
 
@@ -159,6 +170,60 @@ export function LiveScoringPage() {
       .subscribe();
     return () => supabase.removeChannel(ch);
   }, [loadBroadcastControl]);
+
+  // Auto-reset Sponsor button back to "Show Sponsor" when the sponsor video finishes
+  useEffect(() => {
+    if (!session || !broadcastCtrl?.sponsor_active || !broadcastCtrl?.sponsor_video_url) {
+      return undefined;
+    }
+    let cancelled = false;
+    let timerId = null;
+    const probe = document.createElement('video');
+    probe.preload = 'metadata';
+    probe.src = broadcastCtrl.sponsor_video_url;
+
+    const scheduleReset = (durationSec) => {
+      if (cancelled || !Number.isFinite(durationSec) || durationSec <= 0) return;
+      const startedAt = broadcastCtrl.updated_at ? Date.parse(broadcastCtrl.updated_at) : Date.now();
+      const elapsed = Number.isFinite(startedAt) ? Math.max(0, Date.now() - startedAt) : 0;
+      const remainingMs = Math.max(300, Math.ceil(durationSec * 1000) - elapsed + 400);
+      timerId = setTimeout(async () => {
+        if (cancelled) return;
+        const { data } = await supabase
+          .from('broadcast_controls')
+          .update({ sponsor_active: false, updated_at: new Date().toISOString() })
+          .eq('id', 'global')
+          .select()
+          .single();
+        if (!cancelled && data) setBroadcastCtrl(data);
+      }, remainingMs);
+    };
+
+    probe.onloadedmetadata = () => scheduleReset(probe.duration);
+    return () => {
+      cancelled = true;
+      if (timerId) clearTimeout(timerId);
+      probe.src = '';
+    };
+  }, [session, broadcastCtrl?.sponsor_active, broadcastCtrl?.sponsor_video_url, broadcastCtrl?.updated_at]);
+
+  // Auto-reset Ticker button back to "Show Ticker" when the 45s ticker scroll finishes
+  useEffect(() => {
+    if (!session || !tickerCtrl?.sponsor_active) return undefined;
+    const startedAt = tickerCtrl.updated_at ? Date.parse(tickerCtrl.updated_at) : Date.now();
+    const elapsed = Number.isFinite(startedAt) ? Math.max(0, Date.now() - startedAt) : 0;
+    const remainingMs = Math.max(300, TICKER_DURATION_MS - elapsed + 400);
+    const timerId = setTimeout(async () => {
+      const { data } = await supabase
+        .from('broadcast_controls')
+        .update({ sponsor_active: false, updated_at: new Date().toISOString() })
+        .eq('id', 'ticker')
+        .select()
+        .single();
+      if (data) setTickerCtrl(data);
+    }, remainingMs);
+    return () => clearTimeout(timerId);
+  }, [session, tickerCtrl?.sponsor_active, tickerCtrl?.updated_at]);
 
   const handleToggleSponsor = async () => {
     if (!session) return;

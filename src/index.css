@@ -368,3 +368,18 @@ html {
   width: max-content;
   animation: skm-ticker 22s linear infinite;
 }
+
+@keyframes skm-ticker-once {
+  0% {
+    transform: translateX(100vw);
+  }
+  100% {
+    transform: translateX(-100%);
+  }
+}
+
+.animate-skm-ticker-once {
+  display: inline-flex;
+  width: max-content;
+  animation: skm-ticker-once 45s linear 1 forwards;
+}
