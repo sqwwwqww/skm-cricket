@@ -257,6 +257,47 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
     return buildInningsScorecard(inn1, inn1Del, maps.playersMap, powerOverEnabled);
   }, [inningsList, deliveries, maps.playersMap, powerOverEnabled]);
 
+  const tickerDurationSec = useMemo(() => {
+    const parsed = Number(tickerCtrl?.sponsor_video_url);
+    return Number.isFinite(parsed) && parsed >= 15 && parsed <= 300 ? parsed : 75;
+  }, [tickerCtrl?.sponsor_video_url]);
+
+  const sponsorVideoSrc = useMemo(() => {
+    const raw = broadcastCtrl?.sponsor_video_url;
+    if (!raw) return null;
+    if (raw.startsWith('/')) {
+      const sep = raw.includes('?') ? '&' : '?';
+      return `${raw}${sep}v=${encodeURIComponent(broadcastCtrl?.updated_at || '1')}`;
+    }
+    return raw;
+  }, [broadcastCtrl?.sponsor_video_url, broadcastCtrl?.updated_at]);
+
+  const handleSponsorVideoEnded = useCallback(async () => {
+    const triggerTs = broadcastCtrl?.updated_at;
+    setDismissedTriggerAt(triggerTs);
+    try {
+      await supabase
+        .from('broadcast_controls')
+        .update({ sponsor_active: false, updated_at: new Date().toISOString() })
+        .eq('id', 'global');
+    } catch {
+      // ignore if anon lacks RLS update permission; LiveScoringPage timer also resets it
+    }
+  }, [broadcastCtrl?.updated_at]);
+
+  const handleTickerEnded = useCallback(async () => {
+    const triggerTs = tickerCtrl?.updated_at;
+    setDismissedTickerAt(triggerTs);
+    try {
+      await supabase
+        .from('broadcast_controls')
+        .update({ sponsor_active: false, updated_at: new Date().toISOString() })
+        .eq('id', 'ticker');
+    } catch {
+      // ignore if anon lacks RLS update permission; LiveScoringPage timer also resets it
+    }
+  }, [tickerCtrl?.updated_at]);
+
   const containerStyle = {
     bottom: hasCustomBottom ? `${bottomPx}px` : undefined,
     transform: scale !== 1 ? `scale(${scale})` : undefined,
@@ -336,51 +377,11 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
   const showTicker =
     Boolean(tickerCtrl?.sponsor_active) &&
     tickerCtrl?.updated_at !== dismissedTickerAt;
-  const tickerDurationSec = useMemo(() => {
-    const parsed = Number(tickerCtrl?.sponsor_video_url);
-    return Number.isFinite(parsed) && parsed >= 15 && parsed <= 300 ? parsed : 75;
-  }, [tickerCtrl?.sponsor_video_url]);
-
-  const sponsorVideoSrc = useMemo(() => {
-    const raw = broadcastCtrl?.sponsor_video_url;
-    if (!raw) return null;
-    if (raw.startsWith('/')) {
-      const sep = raw.includes('?') ? '&' : '?';
-      return `${raw}${sep}v=${encodeURIComponent(broadcastCtrl?.updated_at || '1')}`;
-    }
-    return raw;
-  }, [broadcastCtrl?.sponsor_video_url, broadcastCtrl?.updated_at]);
   const rawTickerTitle = tickerCtrl?.sponsor_title?.trim();
   const tickerText =
     !rawTickerTitle || OLD_TICKER_PLACEHOLDERS.has(rawTickerTitle)
       ? DEFAULT_TICKER_TEXT
       : rawTickerTitle;
-
-  const handleSponsorVideoEnded = useCallback(async () => {
-    const triggerTs = broadcastCtrl?.updated_at;
-    setDismissedTriggerAt(triggerTs);
-    try {
-      await supabase
-        .from('broadcast_controls')
-        .update({ sponsor_active: false, updated_at: new Date().toISOString() })
-        .eq('id', 'global');
-    } catch {
-      // ignore if anon lacks RLS update permission; LiveScoringPage timer also resets it
-    }
-  }, [broadcastCtrl?.updated_at]);
-
-  const handleTickerEnded = useCallback(async () => {
-    const triggerTs = tickerCtrl?.updated_at;
-    setDismissedTickerAt(triggerTs);
-    try {
-      await supabase
-        .from('broadcast_controls')
-        .update({ sponsor_active: false, updated_at: new Date().toISOString() })
-        .eq('id', 'ticker');
-    } catch {
-      // ignore if anon lacks RLS update permission; LiveScoringPage timer also resets it
-    }
-  }, [tickerCtrl?.updated_at]);
 
   const splitContainerStyle = {
     bottom: hasCustomBottom ? `${bottomPx}px` : undefined,
