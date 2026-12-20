@@ -118,9 +118,11 @@ export function LiveScoringPage() {
 
   // Live Broadcast Sponsor Break & Bottom Ticker controls (synced to /overlay/live via Supabase Realtime)
   const DEFAULT_TICKER_TEXT =
-    'Harshil Sanghvi • PJayantkumar Ratilal Shah • Hema Shah • Chandrakant shah (Kaka) • Pratik Shah • Nilesh Kothari • Gajendra Chaturvedi • Atish Devani • Mayank Sanghvi • Well Wisher • Praful Jotangia • Well Wisher • Hitesh Asher • Well Wisher Overseas • Ravindra PAL • Khush Gohil • Jignesh Mehta • Upesh Desai • Hardik Mehta • Parin Vora • Well Wisher (Cold Drink) • Ravi Vishwakarma • Nandlal Bhai • Well Wisher Overseas • Jaideep • Vaibhav Shah • Harshil Sanghvi • Chandresh Sanghvi • Paresh Damania • Rajendra Salvi • Pradeep Bhai';
-  const OLD_PLACEHOLDER_TICKER =
-    'ABC • DEF • FGH • IJK • LMN • Official SKM Society Cricket Sponsors';
+    'Jayantkumar Ratilal Shah • Hema Shah • Chandrakant shah (Kaka) • Pratik Shah • Nilesh Kothari • Gajendra Chaturvedi • Atish Devani • Mayank Sanghvi • Well Wisher • Praful Jotangia • Well Wisher • Hitesh Asher • Well Wisher Overseas • Ravindra PAL • Khush Gohil • Jignesh Mehta • Upesh Desai • Hardik Mehta • Parin Vora • Well Wisher (Cold Drink) • Ravi Vishwakarma • Nandlal Bhai • Well Wisher Overseas • Jaideep • Vaibhav Shah • Harshil Sanghvi • Chandresh Sanghvi • Paresh Damania • Rajendra Salvi • Pradeep Bhai';
+  const OLD_TICKER_PLACEHOLDERS = new Set([
+    'ABC • DEF • FGH • IJK • LMN • Official SKM Society Cricket Sponsors',
+    'Harshil Sanghvi • PJayantkumar Ratilal Shah • Hema Shah • Chandrakant shah (Kaka) • Pratik Shah • Nilesh Kothari • Gajendra Chaturvedi • Atish Devani • Mayank Sanghvi • Well Wisher • Praful Jotangia • Well Wisher • Hitesh Asher • Well Wisher Overseas • Ravindra PAL • Khush Gohil • Jignesh Mehta • Upesh Desai • Hardik Mehta • Parin Vora • Well Wisher (Cold Drink) • Ravi Vishwakarma • Nandlal Bhai • Well Wisher Overseas • Jaideep • Vaibhav Shah • Harshil Sanghvi • Chandresh Sanghvi • Paresh Damania • Rajendra Salvi • Pradeep Bhai',
+  ]);
   const TICKER_DURATION_MS = 45000;
   const [broadcastCtrl, setBroadcastCtrl] = useState({
     sponsor_active: false,
@@ -156,7 +158,7 @@ export function LiveScoringPage() {
         setTickerCtrl({
           ...tickerRow,
           sponsor_title:
-            !rawTitle || rawTitle === OLD_PLACEHOLDER_TICKER ? DEFAULT_TICKER_TEXT : rawTitle,
+            !rawTitle || OLD_TICKER_PLACEHOLDERS.has(rawTitle) ? DEFAULT_TICKER_TEXT : rawTitle,
         });
       }
     }
