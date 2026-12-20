@@ -5,3 +5,6 @@ dist
 .DS_Store
 backups/
 
+
+.vercel
+.env*
