@@ -1,9 +1,38 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { useCricketData } from '../context/DataContext';
 import { formatDecimal } from '../lib/cricketStats';
 import { buildInningsScorecard, isPowerOverEnabledForMatch } from '../lib/liveScoringEngine';
+
+/** Sponsor video player that attempts unmuted autoplay first and falls back to muted if blocked. */
+function SponsorVideoPlayer({ src, onEnded, className }) {
+  const videoRef = useRef(null);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !src) return;
+    el.muted = false;
+    const playPromise = el.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        el.muted = true;
+        el.play().catch(() => {});
+      });
+    }
+  }, [src]);
+
+  return (
+    <video
+      ref={videoRef}
+      src={src}
+      autoPlay
+      playsInline
+      onEnded={onEnded}
+      className={className}
+    />
+  );
+}
 
 /** Shorten long names cleanly for tight TV lower-third broadcast bars. */
 function formatBroadcastName(fullName) {
@@ -402,12 +431,9 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
         }`}
       >
         {sponsorVideoSrc ? (
-          <video
+          <SponsorVideoPlayer
             key={`${sponsorVideoSrc}-${broadcastCtrl.updated_at}`}
             src={sponsorVideoSrc}
-            autoPlay
-            playsInline
-            muted
             onEnded={handleSponsorVideoEnded}
             className="w-full h-full object-contain bg-black"
           />
@@ -428,12 +454,9 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
     ) : (
       <div className={`${positionClass} top-3 right-3 sm:top-5 sm:right-6 z-40 w-44 sm:w-64`}>
         {sponsorVideoSrc ? (
-          <video
+          <SponsorVideoPlayer
             key={`${sponsorVideoSrc}-${broadcastCtrl.updated_at}`}
             src={sponsorVideoSrc}
-            autoPlay
-            playsInline
-            muted
             onEnded={handleSponsorVideoEnded}
             className="w-full aspect-video object-cover rounded-xl border-2 border-amber-400 shadow-2xl bg-black"
           />
