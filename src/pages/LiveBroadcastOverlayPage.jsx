@@ -336,6 +336,20 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
   const showTicker =
     Boolean(tickerCtrl?.sponsor_active) &&
     tickerCtrl?.updated_at !== dismissedTickerAt;
+  const tickerDurationSec = useMemo(() => {
+    const parsed = Number(tickerCtrl?.sponsor_video_url);
+    return Number.isFinite(parsed) && parsed >= 15 && parsed <= 300 ? parsed : 75;
+  }, [tickerCtrl?.sponsor_video_url]);
+
+  const sponsorVideoSrc = useMemo(() => {
+    const raw = broadcastCtrl?.sponsor_video_url;
+    if (!raw) return null;
+    if (raw.startsWith('/')) {
+      const sep = raw.includes('?') ? '&' : '?';
+      return `${raw}${sep}v=${encodeURIComponent(broadcastCtrl?.updated_at || '1')}`;
+    }
+    return raw;
+  }, [broadcastCtrl?.sponsor_video_url, broadcastCtrl?.updated_at]);
   const rawTickerTitle = tickerCtrl?.sponsor_title?.trim();
   const tickerText =
     !rawTickerTitle || OLD_TICKER_PLACEHOLDERS.has(rawTickerTitle)
@@ -386,10 +400,10 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
           broadcastCtrl.sponsor_video_url ? 'bg-black' : 'bg-black/95 p-3 sm:p-5'
         }`}
       >
-        {broadcastCtrl.sponsor_video_url ? (
+        {sponsorVideoSrc ? (
           <video
-            key={`${broadcastCtrl.sponsor_video_url}-${broadcastCtrl.updated_at}`}
-            src={broadcastCtrl.sponsor_video_url}
+            key={`${sponsorVideoSrc}-${broadcastCtrl.updated_at}`}
+            src={sponsorVideoSrc}
             autoPlay
             playsInline
             muted
@@ -412,10 +426,10 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
       </div>
     ) : (
       <div className={`${positionClass} top-3 right-3 sm:top-5 sm:right-6 z-40 w-44 sm:w-64`}>
-        {broadcastCtrl.sponsor_video_url ? (
+        {sponsorVideoSrc ? (
           <video
-            key={`${broadcastCtrl.sponsor_video_url}-${broadcastCtrl.updated_at}`}
-            src={broadcastCtrl.sponsor_video_url}
+            key={`${sponsorVideoSrc}-${broadcastCtrl.updated_at}`}
+            src={sponsorVideoSrc}
             autoPlay
             playsInline
             muted
@@ -449,6 +463,7 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
         <div
           key={tickerCtrl?.updated_at || 'ticker'}
           onAnimationEnd={handleTickerEnded}
+          style={{ animationDuration: `${tickerDurationSec}s` }}
           className="animate-skm-ticker-once text-[11px] sm:text-xs font-bold tracking-wide text-amber-200 whitespace-nowrap"
         >
           <span>{tickerText}</span>

@@ -123,7 +123,7 @@ export function LiveScoringPage() {
     'ABC • DEF • FGH • IJK • LMN • Official SKM Society Cricket Sponsors',
     'Harshil Sanghvi • PJayantkumar Ratilal Shah • Hema Shah • Chandrakant shah (Kaka) • Pratik Shah • Nilesh Kothari • Gajendra Chaturvedi • Atish Devani • Mayank Sanghvi • Well Wisher • Praful Jotangia • Well Wisher • Hitesh Asher • Well Wisher Overseas • Ravindra PAL • Khush Gohil • Jignesh Mehta • Upesh Desai • Hardik Mehta • Parin Vora • Well Wisher (Cold Drink) • Ravi Vishwakarma • Nandlal Bhai • Well Wisher Overseas • Jaideep • Vaibhav Shah • Harshil Sanghvi • Chandresh Sanghvi • Paresh Damania • Rajendra Salvi • Pradeep Bhai',
   ]);
-  const TICKER_DURATION_MS = 45000;
+  const DEFAULT_TICKER_DURATION_SEC = 75;
   const [broadcastCtrl, setBroadcastCtrl] = useState({
     sponsor_active: false,
     sponsor_title: 'Official Tournament Sponsor',
@@ -133,6 +133,7 @@ export function LiveScoringPage() {
   const [tickerCtrl, setTickerCtrl] = useState({
     sponsor_active: false,
     sponsor_title: DEFAULT_TICKER_TEXT,
+    sponsor_video_url: String(DEFAULT_TICKER_DURATION_SEC),
     display_mode: 'fullscreen',
   });
   const [sponsorModalOpen, setSponsorModalOpen] = useState(false);
@@ -142,7 +143,13 @@ export function LiveScoringPage() {
     sponsor_video_url: '',
     display_mode: 'fullscreen',
     ticker_text: DEFAULT_TICKER_TEXT,
+    ticker_duration_sec: DEFAULT_TICKER_DURATION_SEC,
   });
+
+  const getTickerDurationSec = (ctrl) => {
+    const n = Number(ctrl?.sponsor_video_url);
+    return Number.isFinite(n) && n >= 15 && n <= 300 ? n : DEFAULT_TICKER_DURATION_SEC;
+  };
 
   const loadBroadcastControl = useCallback(async () => {
     const { data } = await supabase
@@ -182,7 +189,10 @@ export function LiveScoringPage() {
     let timerId = null;
     const probe = document.createElement('video');
     probe.preload = 'metadata';
-    probe.src = broadcastCtrl.sponsor_video_url;
+    const rawUrl = broadcastCtrl.sponsor_video_url;
+    probe.src = rawUrl.startsWith('/')
+      ? `${rawUrl}${rawUrl.includes('?') ? '&' : '?'}v=${encodeURIComponent(broadcastCtrl.updated_at || '1')}`
+      : rawUrl;
 
     const scheduleReset = (durationSec) => {
       if (cancelled || !Number.isFinite(durationSec) || durationSec <= 0) return;
@@ -209,12 +219,13 @@ export function LiveScoringPage() {
     };
   }, [session, broadcastCtrl?.sponsor_active, broadcastCtrl?.sponsor_video_url, broadcastCtrl?.updated_at]);
 
-  // Auto-reset Ticker button back to "Show Ticker" when the 45s ticker scroll finishes
+  // Auto-reset Ticker button back to "Show Ticker" when the ticker scroll finishes
   useEffect(() => {
     if (!session || !tickerCtrl?.sponsor_active) return undefined;
+    const durationMs = getTickerDurationSec(tickerCtrl) * 1000;
     const startedAt = tickerCtrl.updated_at ? Date.parse(tickerCtrl.updated_at) : Date.now();
     const elapsed = Number.isFinite(startedAt) ? Math.max(0, Date.now() - startedAt) : 0;
-    const remainingMs = Math.max(300, TICKER_DURATION_MS - elapsed + 400);
+    const remainingMs = Math.max(300, durationMs - elapsed + 400);
     const timerId = setTimeout(async () => {
       const { data } = await supabase
         .from('broadcast_controls')
@@ -225,7 +236,7 @@ export function LiveScoringPage() {
       if (data) setTickerCtrl(data);
     }, remainingMs);
     return () => clearTimeout(timerId);
-  }, [session, tickerCtrl?.sponsor_active, tickerCtrl?.updated_at]);
+  }, [session, tickerCtrl?.sponsor_active, tickerCtrl?.updated_at, tickerCtrl?.sponsor_video_url]);
 
   const handleToggleSponsor = async () => {
     if (!session) return;
@@ -270,7 +281,7 @@ export function LiveScoringPage() {
           id: 'ticker',
           sponsor_active: nextActive,
           sponsor_title: tickerCtrl?.sponsor_title?.trim() || DEFAULT_TICKER_TEXT,
-          sponsor_video_url: null,
+          sponsor_video_url: String(getTickerDurationSec(tickerCtrl)),
           display_mode: 'fullscreen',
           updated_at: new Date().toISOString(),
         })
@@ -311,13 +322,14 @@ export function LiveScoringPage() {
       if (error) throw error;
       if (data) setBroadcastCtrl(data);
 
+      const nextDurationSec = Math.min(300, Math.max(15, Number(sponsorDraft.ticker_duration_sec) || DEFAULT_TICKER_DURATION_SEC));
       const { data: tickerData, error: tickerErr } = await supabase
         .from('broadcast_controls')
         .upsert({
           id: 'ticker',
           sponsor_active: Boolean(tickerCtrl?.sponsor_active),
           sponsor_title: sponsorDraft.ticker_text.trim() || DEFAULT_TICKER_TEXT,
-          sponsor_video_url: null,
+          sponsor_video_url: String(nextDurationSec),
           display_mode: 'fullscreen',
           updated_at: new Date().toISOString(),
         })
@@ -1241,6 +1253,7 @@ export function LiveScoringPage() {
                     sponsor_video_url: broadcastCtrl?.sponsor_video_url || '',
                     display_mode: broadcastCtrl?.display_mode || 'fullscreen',
                     ticker_text: tickerCtrl?.sponsor_title || DEFAULT_TICKER_TEXT,
+                    ticker_duration_sec: getTickerDurationSec(tickerCtrl),
                   });
                   setSponsorModalOpen(true);
                 }}
@@ -2304,6 +2317,33 @@ export function LiveScoringPage() {
                     placeholder={DEFAULT_TICKER_TEXT}
                     className="w-full h-10 px-3 rounded-xl border border-line bg-surface text-ink text-sm"
                   />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-ink-muted">
+                      Ticker Scroll Duration <span className="font-normal opacity-75">(higher = slower)</span>
+                    </label>
+                    <span className="text-xs font-bold tabular-nums text-accent-text">
+                      {sponsorDraft.ticker_duration_sec}s
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={20}
+                    max={180}
+                    step={5}
+                    value={sponsorDraft.ticker_duration_sec}
+                    onChange={(e) =>
+                      setSponsorDraft((d) => ({ ...d, ticker_duration_sec: Number(e.target.value) }))
+                    }
+                    className="w-full accent-[var(--skm-accent)] cursor-pointer"
+                  />
+                  <div className="flex justify-between text-[10px] text-ink-muted mt-0.5">
+                    <span>20s (Fast)</span>
+                    <span>75s (Default)</span>
+                    <span>180s (Slow)</span>
+                  </div>
                 </div>
               </div>
 
