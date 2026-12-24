@@ -402,7 +402,7 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
   const showSponsorOverlay =
     Boolean(broadcastCtrl?.sponsor_active) &&
     broadcastCtrl?.updated_at !== dismissedTriggerAt;
-  const isSplitSponsor = showSponsorOverlay && broadcastCtrl?.display_mode !== 'corner';
+  const isFullscreenSponsor = showSponsorOverlay && broadcastCtrl?.display_mode !== 'corner';
   const showTicker =
     Boolean(tickerCtrl?.sponsor_active) &&
     tickerCtrl?.updated_at !== dismissedTickerAt;
@@ -412,22 +412,11 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
       ? DEFAULT_TICKER_TEXT
       : rawTickerTitle;
 
-  const splitContainerStyle = {
-    bottom: hasCustomBottom ? `${bottomPx}px` : undefined,
-    transform: isSplitSponsor
-      ? `scale(${scale * 0.7})`
-      : scale !== 1
-        ? `scale(${scale})`
-        : undefined,
-    transformOrigin: 'bottom center',
-    width: isSplitSponsor ? '140%' : undefined,
-  };
-
   const sponsorOverlayEl = showSponsorOverlay ? (
-    isSplitSponsor ? (
+    isFullscreenSponsor ? (
       <div
-        className={`${positionClass} top-0 right-0 bottom-0 w-[30%] z-50 flex items-center justify-center border-l-2 border-amber-400/80 shadow-2xl ${
-          broadcastCtrl.sponsor_video_url ? 'bg-black' : 'bg-black/95 p-3 sm:p-5'
+        className={`${positionClass} inset-0 z-50 flex items-center justify-center ${
+          broadcastCtrl.sponsor_video_url ? 'bg-black' : 'bg-black/95 p-4 sm:p-8'
         }`}
       >
         {sponsorVideoSrc ? (
@@ -438,15 +427,15 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
             className="w-full h-full object-contain bg-black"
           />
         ) : (
-          <div className="w-full rounded-2xl border-2 border-amber-400 bg-gradient-to-br from-[#18110B] via-[#271B10] to-[#18110B] text-amber-50 p-4 sm:p-6 text-center shadow-2xl space-y-2.5">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-400 text-[#18110B] text-[10px] sm:text-xs font-black tracking-widest uppercase">
-              Official Sponsor
+          <div className="w-full max-w-2xl rounded-2xl border-2 border-amber-400 bg-gradient-to-br from-[#18110B] via-[#271B10] to-[#18110B] text-amber-50 p-6 sm:p-10 text-center shadow-2xl space-y-3">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400 text-[#18110B] text-xs font-black tracking-widest uppercase">
+              Official Sponsor Break
             </div>
-            <h2 className="text-base sm:text-2xl font-display font-black tracking-wide text-amber-200 uppercase break-words">
+            <h2 className="text-2xl sm:text-4xl font-display font-black tracking-wide text-amber-200 uppercase break-words">
               {broadcastCtrl.sponsor_title || 'SKM Cricket Tournament Sponsor'}
             </h2>
-            <p className="text-[11px] sm:text-xs text-amber-100/75">
-              SKM Society Cricket
+            <p className="text-xs sm:text-sm text-amber-100/75">
+              SKM Society Cricket • Live match coverage resumes shortly
             </p>
           </div>
         )}
@@ -498,12 +487,10 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
     <div className={rootClass}>
       {sponsorOverlayEl}
       <div
-        className={`${positionClass} left-0 ${
-          isSplitSponsor ? 'w-[70%]' : 'right-0'
-        } bottom-2 sm:bottom-3 px-2 sm:px-6 flex justify-center pointer-events-none`}
+        className={`${positionClass} inset-x-0 bottom-2 sm:bottom-3 px-2 sm:px-6 flex justify-center pointer-events-none`}
       >
         <div
-          style={splitContainerStyle}
+          style={containerStyle}
           className="w-full max-w-[1280px] flex flex-col items-center gap-1 pointer-events-auto"
         >
         {tickerEl}

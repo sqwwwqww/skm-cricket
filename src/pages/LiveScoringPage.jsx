@@ -2301,7 +2301,7 @@ export function LiveScoringPage() {
                     onChange={(e) => setSponsorDraft((d) => ({ ...d, display_mode: e.target.value }))}
                     className="w-full h-10 px-3 rounded-xl border border-line bg-surface text-ink text-sm"
                   >
-                    <option value="fullscreen">70% Live Match + 30% Sponsor Panel (Recommended)</option>
+                    <option value="fullscreen">Fullscreen Sponsor Break (between overs)</option>
                     <option value="corner">Top-Right Corner Box (during play)</option>
                   </select>
                 </div>
