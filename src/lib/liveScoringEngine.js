@@ -7,6 +7,7 @@ export const BOWLER_CREDITED_WICKETS = new Set([
   'lbw',
   'stumped',
   'hit_wicket',
+  'direct_out',
 ]);
 
 export const WICKET_TYPES = [
@@ -17,7 +18,7 @@ export const WICKET_TYPES = [
   { id: 'stumped', label: 'Stumped', needsFielder: true, bowlerCredit: true },
   { id: 'hit_wicket', label: 'Hit Wicket', needsFielder: false, bowlerCredit: true },
   { id: 'retired_out', label: 'Retired Out', needsFielder: false, bowlerCredit: false },
-  { id: 'obstructing_the_field', label: 'Obstructing the Field', needsFielder: false, bowlerCredit: false },
+  { id: 'direct_out', label: 'Direct Out', needsFielder: false, bowlerCredit: true },
   { id: 'other', label: 'Other', needsFielder: false, bowlerCredit: false },
 ];
 
@@ -406,9 +407,11 @@ export function buildInningsScorecard(innings, deliveries, playersMap, powerOver
     const bw = ensureBowler(d.bowler_id);
     if (bw) {
       if (d.is_legal_delivery) bw.balls += 1;
+      const wicketPenalty = powerOverEnabled && d.over_number === 4 && d.is_wicket ? 5 : 0;
       const bowlerRuns =
         (d.runs_off_bat || 0) +
-        (d.delivery_type === 'wide' || d.delivery_type === 'no_ball' ? d.extra_runs || 0 : 0);
+        (d.delivery_type === 'wide' || d.delivery_type === 'no_ball' ? d.extra_runs || 0 : 0) -
+        wicketPenalty;
       bw.runs += bowlerRuns;
       if (d.delivery_type === 'wide') bw.wides += 1;
       if (d.delivery_type === 'no_ball') bw.noBalls += 1;
@@ -436,6 +439,7 @@ export function buildInningsScorecard(innings, deliveries, playersMap, powerOver
         else if (d.wicket_type === 'hit_wicket') db.dismissalText = `hit wkt b ${bowlerName}`;
         else if (d.wicket_type === 'run_out') db.dismissalText = `run out (${fielderName})`;
         else if (d.wicket_type === 'retired_out') db.dismissalText = 'retired out';
+        else if (d.wicket_type === 'direct_out') db.dismissalText = 'direct out';
         else db.dismissalText = d.wicket_type || 'out';
       }
 
@@ -457,7 +461,14 @@ export function buildInningsScorecard(innings, deliveries, playersMap, powerOver
 
     // Over-by-over summary
     if (!oversGrouped.has(d.over_number)) {
-      oversGrouped.set(d.over_number, { overNumber: d.over_number, balls: [], runs: 0, wickets: 0, bowlerId: d.bowler_id });
+      oversGrouped.set(d.over_number, {
+        overNumber: d.over_number,
+        balls: [],
+        runs: 0,
+        wickets: 0,
+        bowlerId: d.bowler_id,
+        bowlerName: playersMap.get(d.bowler_id)?.full_name || `Over ${d.over_number}`,
+      });
     }
     const ov = oversGrouped.get(d.over_number);
     ov.balls.push({ ...d, badge: formatBallBadge(d, powerOverEnabled) });
@@ -469,7 +480,7 @@ export function buildInningsScorecard(innings, deliveries, playersMap, powerOver
   const bowlers = [...bowlersMap.values()].map((bw) => {
     let maidens = 0;
     for (const ov of bw.overMap.values()) {
-      if (ov.legal === 6 && ov.runs === 0) maidens += 1;
+      if (ov.legal === 6 && ov.runs <= 0) maidens += 1;
     }
     return {
       ...bw,

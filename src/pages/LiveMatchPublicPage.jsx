@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Share2, CheckCircle2, Trophy, Swords, Wifi, RefreshCw, Tv, Zap } from 'lucide-react';
+import { ArrowLeft, Share2, CheckCircle2, Trophy, Swords, Wifi, RefreshCw, Tv, Zap, Pencil } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useCricketData } from '../context/DataContext';
 import { formatDateDisplay, formatDecimal } from '../lib/cricketStats';
@@ -224,12 +224,20 @@ export function LiveMatchPublicPage() {
           >
             <Tv className="w-3.5 h-3.5" /> TV Overlay
           </Link>
-          {session && isLive && (
+          {session && (isLive || (match.match_type === 'live_scored' && /skm[\s-]*3/i.test(`${maps.seasonsMap.get(match.season_id)?.display_name || ''} ${maps.seasonsMap.get(match.season_id)?.name || ''} ${maps.seasonsMap.get(match.season_id)?.slug || ''}`))) && (
             <Link
               to={`/matches/${matchId}/score`}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-accent hover:bg-accent-hover text-accent-contrast text-xs font-semibold transition-colors"
             >
-              <Swords className="w-3.5 h-3.5" /> Open Scorer Console
+              {isLive ? (
+                <>
+                  <Swords className="w-3.5 h-3.5" /> Open Scorer Console
+                </>
+              ) : (
+                <>
+                  <Pencil className="w-3.5 h-3.5" /> Edit Match
+                </>
+              )}
             </Link>
           )}
         </div>
@@ -589,8 +597,8 @@ export function LiveMatchPublicPage() {
                 <div className="space-y-2 max-h-60 overflow-y-auto">
                   {orderedOvers.map((ov) => (
                     <div key={ov.overNumber} className="flex items-center justify-between gap-2 text-xs p-2.5 rounded-lg bg-surface-muted border border-line">
-                      <span className="font-bold text-ink shrink-0 tabular-nums">
-                        Ov {ov.overNumber} <span className="font-normal text-ink-muted">({ov.runs}r)</span>
+                      <span className="font-bold text-ink shrink-0 max-w-[160px] truncate tabular-nums">
+                        {ov.bowlerName || `Ov ${ov.overNumber}`} <span className="font-normal text-ink-muted">({ov.runs}r)</span>
                       </span>
                       <div className="flex flex-wrap gap-1 justify-end">
                         {ov.balls.map((b) => (

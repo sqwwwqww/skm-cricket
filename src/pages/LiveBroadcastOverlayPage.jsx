@@ -600,20 +600,33 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
                 {match.result_summary}
               </div>
             ) : isChase ? (
-              <div className="flex-1 flex items-center justify-around gap-2 sm:gap-4 tabular-nums">
-                <div className="flex items-center gap-1.5 sm:gap-2">
-                  <div className="leading-none text-right text-[8px] sm:text-[10px] font-extrabold uppercase opacity-85">
-                    <div>RUNS</div>
-                    <div>NEEDED</div>
+              <div className="flex-1 flex items-center justify-between gap-2 sm:gap-4 min-w-0 tabular-nums">
+                <div className="min-w-0 leading-tight">
+                  <div className="text-[8px] sm:text-[10px] font-extrabold uppercase opacity-80 tracking-wider">
+                    BOWLER
                   </div>
-                  <span className="text-lg sm:text-2xl font-black leading-none">{runsNeeded}</span>
+                  <div className="text-[11px] sm:text-[14px] font-black uppercase truncate">
+                    {formatBroadcastName(currentBowler?.name)}{' '}
+                    {currentBowler
+                      ? `${currentBowler.wickets}-${currentBowler.runs} (${currentBowler.oversDisplay})`
+                      : ''}
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5 sm:gap-2">
-                  <div className="leading-none text-right text-[8px] sm:text-[10px] font-extrabold uppercase opacity-85">
-                    <div>BALLS</div>
-                    <div>LEFT</div>
+                <div className="flex items-center gap-2 sm:gap-3.5 shrink-0">
+                  <div className="flex items-center gap-1 sm:gap-1.5">
+                    <div className="leading-none text-right text-[8px] sm:text-[10px] font-extrabold uppercase opacity-85">
+                      <div>RUNS</div>
+                      <div>NEED</div>
+                    </div>
+                    <span className="text-base sm:text-2xl font-black leading-none">{runsNeeded}</span>
                   </div>
-                  <span className="text-lg sm:text-2xl font-black leading-none">{ballsLeft}</span>
+                  <div className="flex items-center gap-1 sm:gap-1.5">
+                    <div className="leading-none text-right text-[8px] sm:text-[10px] font-extrabold uppercase opacity-85">
+                      <div>BALLS</div>
+                      <div>LEFT</div>
+                    </div>
+                    <span className="text-base sm:text-2xl font-black leading-none">{ballsLeft}</span>
+                  </div>
                 </div>
               </div>
             ) : (

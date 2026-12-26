@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   RotateCcw,
+  Undo2,
   ArrowLeftRight,
   Wifi,
   WifiOff,
@@ -861,8 +862,16 @@ export function LiveScoringPage() {
 
     // 2. Persist asynchronously in serialized queue without freezing buttons
     const actorEmail = session.user.email;
+    const wasNotLiveYet = match?.status === 'upcoming' || match?.status === 'scheduled';
+    if (wasNotLiveYet) {
+      setMatch((prev) => (prev ? { ...prev, status: 'live' } : prev));
+    }
     enqueueWrite(async () => {
       try {
+        if (wasNotLiveYet) {
+          await supabase.from('matches').update({ status: 'live' }).eq('id', matchId);
+          scheduleGlobalSync();
+        }
         const res = await recordDeliveryInSupabase({
           matchId,
           innings: activeInn,
@@ -917,6 +926,8 @@ export function LiveScoringPage() {
     const sorted = [...activeDeliveries].sort((a, b) => (a.sequence_number || 0) - (b.sequence_number || 0));
     const last = sorted[sorted.length - 1];
 
+    const remainingMatchBalls = latestDeliveriesRef.current.filter((d) => d.id !== last.id).length;
+
     // Instant UI rollback
     applyDeliveriesState((prev) => prev.filter((d) => d.id !== last.id));
     applyInningsState((prev) =>
@@ -935,7 +946,14 @@ export function LiveScoringPage() {
           : inn
       )
     );
-    notify('Last delivery undone.', 'info');
+    if (remainingMatchBalls === 0) {
+      setMatch((prev) =>
+        prev ? { ...prev, status: 'upcoming', current_innings_number: 1, target_runs: null } : prev
+      );
+      notify('All balls undone — match status reverted to Upcoming.', 'info');
+    } else {
+      notify('Last delivery undone.', 'info');
+    }
 
     const actorEmail = session.user.email;
     enqueueWrite(async () => {
@@ -947,6 +965,13 @@ export function LiveScoringPage() {
           actorEmail,
           powerOverEnabled,
         });
+        if (remainingMatchBalls === 0) {
+          await supabase
+            .from('matches')
+            .update({ status: 'upcoming', current_innings_number: 1, target_runs: null })
+            .eq('id', matchId);
+          scheduleGlobalSync();
+        }
       } catch (err) {
         notify(err.message, 'error');
         loadMatchData(true);
@@ -1055,6 +1080,68 @@ export function LiveScoringPage() {
       confirmLabel: 'Start 2nd Innings',
       tone: 'accent',
       onConfirm: executeEndFirstInnings,
+    });
+  };
+
+  const executeReopenFirstInnings = async () => {
+    if (!session || !match) return;
+    setBusy(true);
+    try {
+      await writeQueueRef.current;
+      const inn1 = latestInningsListRef.current.find((i) => i.innings_number === 1);
+      const inn2 = latestInningsListRef.current.find((i) => i.innings_number === 2);
+      if (!inn1) {
+        notify('1st innings record not found.', 'error');
+        return;
+      }
+
+      const inn2BallsCount = inn2
+        ? deliveries.filter((d) => d.innings_id === inn2.id).length
+        : 0;
+
+      // If 2nd innings has zero deliveries yet, remove the empty 2nd innings row cleanly
+      if (inn2 && inn2BallsCount === 0) {
+        await supabase.from('match_innings').delete().eq('id', inn2.id);
+      }
+
+      await supabase
+        .from('match_innings')
+        .update({ is_completed: false, status: 'in_progress' })
+        .eq('id', inn1.id);
+
+      await supabase
+        .from('matches')
+        .update({
+          status: 'live',
+          current_innings_number: 1,
+          target_runs: null,
+        })
+        .eq('id', matchId);
+
+      await loadMatchData();
+      notify('Returned to 1st Innings — you can now undo or edit 1st innings balls.', 'success');
+    } catch (err) {
+      notify(err.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReopenFirstInnings = () => {
+    if (!session || !match) return;
+    const inn2 = latestInningsListRef.current.find((i) => i.innings_number === 2);
+    const inn2BallsCount = inn2
+      ? deliveries.filter((d) => d.innings_id === inn2.id).length
+      : 0;
+    setConfirmDialog({
+      title: 'Go Back to 1st Innings?',
+      message:
+        inn2BallsCount > 0
+          ? `2nd innings already has ${inn2BallsCount} ball(s). Reopen 1st innings to undo or edit balls? (Existing 2nd innings balls will be kept.)`
+          : 'Undo ending the 1st innings and go back to edit or undo 1st innings balls?',
+      confirmLabel: 'Back to 1st Innings',
+      tone: 'accent',
+      onConfirm: executeReopenFirstInnings,
     });
   };
 
@@ -1759,7 +1846,7 @@ export function LiveScoringPage() {
               {currentOverObj && (
                 <div className="p-3.5 rounded-xl bg-accent/10 border border-accent/30">
                   <div className="text-xs font-bold uppercase text-accent-text mb-2">
-                    Current Over {currentOverObj.overNumber} • {currentOverObj.runs} runs
+                    {currentOverObj.bowlerName || `Over ${currentOverObj.overNumber}`} • {currentOverObj.runs} runs
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {currentOverObj.balls.map((b) => (
@@ -1780,8 +1867,8 @@ export function LiveScoringPage() {
                   .sort((a, b) => b.overNumber - a.overNumber)
                   .map((ov) => (
                     <div key={ov.overNumber} className="p-3 rounded-xl bg-surface-muted border border-line flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-xs font-bold text-ink w-24 tabular-nums">
-                        OVER {ov.overNumber}
+                      <div className="text-xs font-bold text-ink min-w-[110px] max-w-[160px] truncate tabular-nums">
+                        {ov.bowlerName || `OVER ${ov.overNumber}`}
                         <div className="font-normal text-ink-muted">{ov.runs}r, {ov.wickets}w</div>
                       </div>
                       <div className="flex flex-wrap gap-1.5 flex-1">
@@ -1892,6 +1979,34 @@ export function LiveScoringPage() {
               Innings &amp; Match Controls
             </h3>
             <div className="flex flex-wrap gap-2.5">
+              {deliveries.length === 0 && match?.status === 'live' && (
+                <button
+                  disabled={busy || !session}
+                  onClick={async () => {
+                    if (!session) return;
+                    setBusy(true);
+                    try {
+                      await supabase
+                        .from('matches')
+                        .update({ status: 'upcoming', current_innings_number: 1, target_runs: null })
+                        .eq('id', matchId);
+                      setMatch((prev) =>
+                        prev ? { ...prev, status: 'upcoming', current_innings_number: 1, target_runs: null } : prev
+                      );
+                      await silentReload();
+                      notify('Match reverted to Upcoming.', 'success');
+                      navigate('/matches');
+                    } catch (err) {
+                      notify(err.message, 'error');
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="flex-1 py-2.5 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-700 dark:text-amber-300 text-sm font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors"
+                >
+                  <Undo2 className="w-4 h-4" /> Back to Upcoming
+                </button>
+              )}
               {currentInnings?.innings_number === 1 && (
                 <button
                   disabled={busy || !session}
@@ -1899,6 +2014,15 @@ export function LiveScoringPage() {
                   className="flex-1 py-2.5 px-3 rounded-xl bg-brand hover:bg-brand/90 text-white text-sm font-semibold disabled:opacity-50 transition-colors"
                 >
                   End 1st Innings → Start Chase
+                </button>
+              )}
+              {currentInnings?.innings_number === 2 && (
+                <button
+                  disabled={busy || !session}
+                  onClick={handleReopenFirstInnings}
+                  className="flex-1 py-2.5 px-3 rounded-xl bg-surface-muted hover:bg-surface-hover border border-line text-ink text-sm font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors"
+                >
+                  <Undo2 className="w-4 h-4" /> Back to 1st Innings
                 </button>
               )}
               <button
@@ -2048,10 +2172,20 @@ export function LiveScoringPage() {
               <div className="space-y-3 text-sm">
                 <div>
                   <label className="block text-xs font-semibold text-ink-muted mb-1">Wicket Type</label>
-                  <select value={wType} onChange={(e) => setWType(e.target.value)} className="w-full h-10 px-3 rounded-xl border border-line bg-surface text-ink">
+                  <select
+                    value={wType}
+                    onChange={(e) => {
+                      const nextType = e.target.value;
+                      setWType(nextType);
+                      if (nextType === 'direct_out' && currentInnings?.striker_id) {
+                        setWDismissedId(currentInnings.striker_id);
+                      }
+                    }}
+                    className="w-full h-10 px-3 rounded-xl border border-line bg-surface text-ink"
+                  >
                     {WICKET_TYPES.map((wt) => (
                       <option key={wt.id} value={wt.id}>
-                        {wt.label} {!wt.bowlerCredit ? '(No bowler wicket credit)' : ''}
+                        {wt.label} {!wt.bowlerCredit && wt.id !== 'other' ? '(No bowler wicket credit)' : ''}
                       </option>
                     ))}
                   </select>
@@ -2178,6 +2312,27 @@ export function LiveScoringPage() {
                   />
                 </div>
                 <div>
+                  <label className="block text-xs font-semibold text-ink-muted mb-1">Striker</label>
+                  <select
+                    value={editingDelivery.striker_id || ''}
+                    onChange={(e) => {
+                      const nextStrikerId = e.target.value;
+                      setEditingDelivery({
+                        ...editingDelivery,
+                        striker_id: nextStrikerId,
+                        dismissed_player_id:
+                          editingDelivery.is_wicket && editingDelivery.wicket_type === 'direct_out'
+                            ? nextStrikerId
+                            : editingDelivery.dismissed_player_id,
+                      });
+                    }}
+                    className="w-full h-10 px-3 rounded-xl border border-line bg-surface text-ink"
+                  >
+                    {battingSquad.map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}
+                  </select>
+                </div>
+
+                <div>
                   <label className="block text-xs font-semibold text-ink-muted mb-1">Bowler</label>
                   <select
                     value={editingDelivery.bowler_id || ''}
@@ -2187,6 +2342,87 @@ export function LiveScoringPage() {
                     {bowlingSquad.map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}
                   </select>
                 </div>
+
+                <div className="col-span-2 pt-1 border-t border-line">
+                  <label className="inline-flex items-center gap-2 text-sm font-semibold text-ink cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(editingDelivery.is_wicket)}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setEditingDelivery({
+                          ...editingDelivery,
+                          is_wicket: checked,
+                          wicket_type: checked ? (editingDelivery.wicket_type || 'caught') : null,
+                          dismissed_player_id: checked
+                            ? (editingDelivery.dismissed_player_id || editingDelivery.striker_id || '')
+                            : null,
+                          fielder_id: checked ? (editingDelivery.fielder_id || '') : null,
+                        });
+                      }}
+                      className="w-4 h-4 accent-rose-600 rounded"
+                    />
+                    <span>Wicket on this ball</span>
+                  </label>
+                </div>
+
+                {editingDelivery.is_wicket && (
+                  <>
+                    <div className="col-span-2">
+                      <label className="block text-xs font-semibold text-ink-muted mb-1">Wicket Type</label>
+                      <select
+                        value={editingDelivery.wicket_type || 'caught'}
+                        onChange={(e) => {
+                          const nextType = e.target.value;
+                          setEditingDelivery({
+                            ...editingDelivery,
+                            wicket_type: nextType,
+                            dismissed_player_id:
+                              nextType === 'direct_out'
+                                ? editingDelivery.striker_id || editingDelivery.dismissed_player_id
+                                : editingDelivery.dismissed_player_id,
+                          });
+                        }}
+                        className="w-full h-10 px-3 rounded-xl border border-line bg-surface text-ink"
+                      >
+                        {WICKET_TYPES.map((wt) => (
+                          <option key={wt.id} value={wt.id}>
+                            {wt.label} {!wt.bowlerCredit && wt.id !== 'other' ? '(No bowler wicket credit)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-ink-muted mb-1">Dismissed Batter</label>
+                      <select
+                        value={editingDelivery.dismissed_player_id || editingDelivery.striker_id || ''}
+                        onChange={(e) => setEditingDelivery({ ...editingDelivery, dismissed_player_id: e.target.value })}
+                        className="w-full h-10 px-3 rounded-xl border border-line bg-surface text-ink"
+                      >
+                        {battingSquad.map((p) => (
+                          <option key={p.id} value={p.id}>{p.full_name}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {WICKET_TYPES.find((wt) => wt.id === editingDelivery.wicket_type)?.needsFielder && (
+                      <div>
+                        <label className="block text-xs font-semibold text-ink-muted mb-1">Fielder / Wicketkeeper</label>
+                        <select
+                          value={editingDelivery.fielder_id || ''}
+                          onChange={(e) => setEditingDelivery({ ...editingDelivery, fielder_id: e.target.value })}
+                          className="w-full h-10 px-3 rounded-xl border border-line bg-surface text-ink"
+                        >
+                          <option value="">Select Fielder...</option>
+                          {bowlingSquad.map((p) => (
+                            <option key={p.id} value={p.id}>{p.full_name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
 
               <div className="flex items-center justify-between pt-2">
@@ -2205,11 +2441,22 @@ export function LiveScoringPage() {
                           (target.idempotency_key &&
                             latestDeliveriesRef.current.find((d) => d.idempotency_key === target.idempotency_key)?.id) ||
                           target.id;
+                        const willBeEmpty =
+                          latestDeliveriesRef.current.filter((d) => d.id !== resolvedId).length === 0;
                         await deleteDeliveryInSupabase({
                           matchId,
                           deliveryId: resolvedId,
                           actorEmail: session?.user?.email,
                         });
+                        if (willBeEmpty) {
+                          await supabase
+                            .from('matches')
+                            .update({ status: 'upcoming', current_innings_number: 1, target_runs: null })
+                            .eq('id', matchId);
+                          setMatch((prev) =>
+                            prev ? { ...prev, status: 'upcoming', current_innings_number: 1, target_runs: null } : prev
+                          );
+                        }
                         setEditingDelivery(null);
                         await loadMatchData(true);
                         scheduleGlobalSync();

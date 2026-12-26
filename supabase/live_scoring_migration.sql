@@ -254,7 +254,11 @@ BEGIN
       be.over_number,
       COUNT(*) FILTER (WHERE be.is_legal_delivery) AS legal_balls,
       SUM(
-        be.runs_off_bat + CASE WHEN be.delivery_type IN ('wide', 'no_ball') THEN be.extra_runs ELSE 0 END
+        be.runs_off_bat
+        + CASE WHEN be.delivery_type IN ('wide', 'no_ball') THEN be.extra_runs ELSE 0 END
+        - CASE WHEN be.over_number = 4 AND be.is_wicket AND NOT EXISTS (
+            SELECT 1 FROM public.categories c WHERE c.id = v_match.category_id AND (lower(c.slug) = 'kids' OR lower(c.name) = 'kids')
+          ) THEN 5 ELSE 0 END
       ) AS bowler_runs
     FROM public.ball_events be
     WHERE be.match_id = p_match_id AND be.bowler_id IS NOT NULL
@@ -268,10 +272,16 @@ BEGIN
         OR EXISTS (SELECT 1 FROM public.match_innings mi WHERE mi.match_id = p_match_id AND mi.current_bowler_id = p.player_id)
       ) AS did_bowl,
       COALESCE(COUNT(*) FILTER (WHERE be.bowler_id = p.player_id AND be.is_legal_delivery), 0)::int AS balls_bowled,
-      COALESCE(SUM(be.runs_off_bat + CASE WHEN be.delivery_type IN ('wide', 'no_ball') THEN be.extra_runs ELSE 0 END) FILTER (WHERE be.bowler_id = p.player_id), 0)::int AS runs_conceded,
-      COALESCE(COUNT(*) FILTER (WHERE be.bowler_id = p.player_id AND be.is_wicket AND be.wicket_type IN ('bowled', 'caught', 'lbw', 'stumped', 'hit_wicket')), 0)::int AS wickets,
+      COALESCE(SUM(
+        be.runs_off_bat
+        + CASE WHEN be.delivery_type IN ('wide', 'no_ball') THEN be.extra_runs ELSE 0 END
+        - CASE WHEN be.over_number = 4 AND be.is_wicket AND NOT EXISTS (
+            SELECT 1 FROM public.categories c WHERE c.id = v_match.category_id AND (lower(c.slug) = 'kids' OR lower(c.name) = 'kids')
+          ) THEN 5 ELSE 0 END
+      ) FILTER (WHERE be.bowler_id = p.player_id), 0)::int AS runs_conceded,
+      COALESCE(COUNT(*) FILTER (WHERE be.bowler_id = p.player_id AND be.is_wicket AND be.wicket_type IN ('bowled', 'caught', 'lbw', 'stumped', 'hit_wicket', 'direct_out')), 0)::int AS wickets,
       COALESCE(SUM(be.extra_runs) FILTER (WHERE be.bowler_id = p.player_id AND be.delivery_type IN ('wide', 'no_ball')), 0)::int AS extras,
-      COALESCE((SELECT COUNT(*) FROM bowler_overs bo WHERE bo.player_id = p.player_id AND bo.legal_balls = 6 AND bo.bowler_runs = 0), 0)::int AS maidens
+      COALESCE((SELECT COUNT(*) FROM bowler_overs bo WHERE bo.player_id = p.player_id AND bo.legal_balls = 6 AND bo.bowler_runs <= 0), 0)::int AS maidens
     FROM dedup_players p
     LEFT JOIN public.ball_events be ON be.match_id = p_match_id AND be.bowler_id = p.player_id
     GROUP BY p.player_id

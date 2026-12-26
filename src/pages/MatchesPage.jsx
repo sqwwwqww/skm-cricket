@@ -56,6 +56,12 @@ function canDeleteMatch(m) {
   return true;
 }
 
+function canEditCompletedSkm3(m) {
+  if (!m || m.match_type !== 'live_scored') return false;
+  const seasonLabel = `${m.season?.display_name || ''} ${m.season?.name || ''} ${m.season?.slug || ''}`;
+  return /skm[\s-]*3/i.test(seasonLabel);
+}
+
 function buildRenumberedTitle(title, newNum) {
   if (!title) return `Match ${newNum}`;
   if (/\bfinal\b/i.test(title)) return title;
@@ -1331,7 +1337,17 @@ export function MatchesPage() {
                         </div>
                       )}
                       {!isLive && !isUpcoming && (
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-2">
+                          {session && canEditCompletedSkm3(m) && (
+                            <Link
+                              to={`/matches/${m.id}/score`}
+                              title="Edit Completed Match"
+                              aria-label="Edit Completed Match"
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-accent/40 bg-accent/10 hover:bg-accent/20 text-accent-text text-xs font-semibold transition-colors"
+                            >
+                              <Pencil className="w-3.5 h-3.5" /> Edit
+                            </Link>
+                          )}
                           {session && canDeleteMatch(m) && (
                             <button
                               type="button"
