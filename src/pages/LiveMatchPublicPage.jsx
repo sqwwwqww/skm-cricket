@@ -1,9 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Share2, CheckCircle2, Trophy, Swords, Wifi, RefreshCw, Tv, Zap, Pencil } from 'lucide-react';
+import { ArrowLeft, Share2, CheckCircle2, Trophy, Swords, Wifi, RefreshCw, Tv, Zap, Pencil, Award } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useCricketData } from '../context/DataContext';
-import { formatDateDisplay, formatDecimal } from '../lib/cricketStats';
+import {
+  formatDateDisplay,
+  formatDecimal,
+  ballsToOversDisplay,
+  calculateMatchMvp,
+  formatMvpPoints,
+} from '../lib/cricketStats';
 import { buildInningsScorecard, isPowerOverEnabledForMatch } from '../lib/liveScoringEngine';
 import {
   PlayerLink,
@@ -158,6 +164,99 @@ export function LiveMatchPublicPage() {
       return true;
     });
   }, [activeInnings, scorecard, match, matchPlayers, memberships, maps.playersMap]);
+
+  // Smart Suggested MOM contenders across both teams (same SKM MVP formula & 50% threshold, max 3)
+  const suggestedMomContenders = useMemo(() => {
+    if (!inningsList.length || !deliveries.length) return [];
+    const byPlayer = new Map();
+
+    const ensureEntry = (playerId, name, teamId) => {
+      if (!byPlayer.has(playerId)) {
+        const tm = teamId ? maps.teamsMap.get(teamId) : null;
+        byPlayer.set(playerId, {
+          playerId,
+          name: name || maps.playersMap.get(playerId)?.full_name || 'Player',
+          teamShort: tm?.short_code || tm?.name?.slice(0, 3)?.toUpperCase() || '',
+          runs: 0,
+          balls: 0,
+          notOut: false,
+          batted: false,
+          wickets: 0,
+          maidens: 0,
+          runsConceded: 0,
+          ballsBowled: 0,
+          bowled: false,
+          catches: 0,
+          stumpings: 0,
+          runOuts: 0,
+        });
+      }
+      return byPlayer.get(playerId);
+    };
+
+    for (const inn of inningsList) {
+      const innDel = deliveries.filter((d) => d.innings_id === inn.id);
+      const sc = buildInningsScorecard(inn, innDel, maps.playersMap, powerOverEnabled);
+      if (!sc) continue;
+
+      for (const b of sc.batters || []) {
+        if (b.balls === 0 && b.runs === 0 && !b.dismissed) continue;
+        const entry = ensureEntry(b.playerId, b.name, inn.batting_team_id);
+        entry.batted = true;
+        entry.runs += b.runs || 0;
+        entry.balls += b.balls || 0;
+        if (!b.dismissed) entry.notOut = true;
+      }
+
+      for (const bw of sc.bowlers || []) {
+        if (bw.balls === 0 && bw.wickets === 0 && bw.runs === 0) continue;
+        const entry = ensureEntry(bw.playerId, bw.name, inn.bowling_team_id);
+        entry.bowled = true;
+        entry.wickets += bw.wickets || 0;
+        entry.maidens += bw.maidens || 0;
+        entry.runsConceded += bw.runs || 0;
+        entry.ballsBowled += bw.balls || 0;
+      }
+
+      for (const d of innDel) {
+        if (!d.is_wicket || !d.fielder_id) continue;
+        const entry = ensureEntry(d.fielder_id, null, inn.bowling_team_id);
+        if (d.wicket_type === 'caught') entry.catches += 1;
+        else if (d.wicket_type === 'stumped') entry.stumpings += 1;
+        else if (d.wicket_type === 'run_out') entry.runOuts += 1;
+      }
+    }
+
+    const scored = [...byPlayer.values()]
+      .map((p) => {
+        const mvp = calculateMatchMvp(p);
+        const parts = [];
+        if (p.batted) parts.push(`${p.runs}${p.notOut ? '*' : ''} (${p.balls}b)`);
+        if (p.bowled && p.ballsBowled > 0) {
+          parts.push(`${p.wickets}/${p.runsConceded} (${ballsToOversDisplay(p.ballsBowled)} ov)`);
+        }
+        const fParts = [];
+        if (p.catches > 0) fParts.push(`${p.catches}C`);
+        if (p.stumpings > 0) fParts.push(`${p.stumpings}St`);
+        if (p.runOuts > 0) fParts.push(`${p.runOuts}RO`);
+        if (fParts.length > 0) parts.push(fParts.join(' '));
+
+        return {
+          ...p,
+          impactScore: mvp.total,
+          tooltipText: mvp.breakdown
+            .map((b) => `${b.label}: ${b.pts > 0 ? `+${formatMvpPoints(b.pts)}` : formatMvpPoints(b.pts)}`)
+            .join('\n'),
+          summary: parts.join(' • '),
+        };
+      })
+      .filter((p) => p.impactScore > 0 && p.summary)
+      .sort((a, b) => b.impactScore - a.impactScore);
+
+    if (scored.length === 0) return [];
+    const topScore = scored[0].impactScore;
+    return scored.filter((p) => p.impactScore >= topScore * 0.5).slice(0, 3);
+  }, [inningsList, deliveries, maps.playersMap, maps.teamsMap, powerOverEnabled]);
 
   if (globalLoading || loading) return <LoadingSkeleton rows={6} />;
   if (error || !match) return <ErrorBanner message={error || 'Match not found'} onRetry={loadPublicMatch} />;
@@ -314,6 +413,40 @@ export function LiveMatchPublicPage() {
           </div>
         )}
       </div>
+
+      {/* Suggested MOM (MVP Points) on Completed Matches */}
+      {!isLive && suggestedMomContenders.length > 0 && (
+        <div className="analytics-card p-4 sm:p-5 border-amber-400/35 bg-amber-500/5 space-y-2.5">
+          <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+            <Award className="w-4 h-4" />
+            <span>Suggested MOM (MVP Points)</span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {suggestedMomContenders.map((c, idx) => (
+              <div
+                key={c.playerId}
+                title={c.tooltipText}
+                className={`px-3 py-2 rounded-xl border text-xs ${
+                  idx === 0
+                    ? 'border-amber-400/60 bg-amber-500/15 text-ink'
+                    : 'border-line bg-surface text-ink'
+                }`}
+              >
+                <div className="font-bold flex items-center justify-between gap-3">
+                  <span>
+                    {c.name}
+                    {c.teamShort ? ` (${c.teamShort})` : ''}
+                  </span>
+                  <span className="font-extrabold text-amber-700 dark:text-amber-300 tabular-nums">
+                    {formatMvpPoints(c.impactScore)} pts
+                  </span>
+                </div>
+                <div className="text-[11px] text-ink-muted mt-0.5 tabular-nums">{c.summary}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Prominent "At the Crease" Live Bar */}
       {isLive && activeInnings && scorecard && (striker || nonStriker || currentBowler) && (
