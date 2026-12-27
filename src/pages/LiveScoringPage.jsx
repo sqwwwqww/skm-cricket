@@ -2217,8 +2217,34 @@ export function LiveScoringPage() {
                 )}
 
                 <div>
-                  <label className="block text-xs font-semibold text-ink-muted mb-1">Runs completed on this ball (e.g. Run Out)</label>
-                  <input type="number" min={0} max={4} value={wBatRuns} onChange={(e) => setWBatRuns(Number(e.target.value))} className="w-full h-10 px-3 rounded-xl border border-line bg-surface text-ink" />
+                  <label className="block text-xs font-semibold text-ink-muted mb-1.5">
+                    Runs completed before wicket <span className="font-normal opacity-80">(e.g. tap 1 if run out going for 2nd)</span>
+                  </label>
+                  <div className="flex items-center gap-2">
+                    {[0, 1, 2, 3].map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setWBatRuns(r)}
+                        className={`flex-1 h-10 rounded-xl border text-sm font-bold transition-colors ${
+                          wBatRuns === r
+                            ? 'bg-accent text-accent-contrast border-accent shadow-sm'
+                            : 'bg-surface border-line text-ink hover:bg-surface-hover'
+                        }`}
+                      >
+                        {r}
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      min={0}
+                      max={4}
+                      value={wBatRuns}
+                      onChange={(e) => setWBatRuns(Number(e.target.value))}
+                      className="w-16 h-10 px-2.5 rounded-xl border border-line bg-surface text-ink text-center font-bold tabular-nums"
+                      aria-label="Custom runs completed before wicket"
+                    />
+                  </div>
                 </div>
 
                 <div>
