@@ -1668,7 +1668,7 @@ export function LiveScoringPage() {
             { id: 'wide', label: 'Wide', cls: 'bg-sky-50 dark:bg-sky-500/15 text-sky-800 dark:text-sky-200 border-sky-200 dark:border-sky-500/30' },
             { id: 'no_ball', label: 'No Ball', cls: 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border-indigo-200 dark:border-indigo-500/30' },
             { id: 'no_pace', label: 'No Pace', cls: 'bg-violet-50 dark:bg-violet-500/15 text-violet-800 dark:text-violet-200 border-violet-200 dark:border-violet-500/30' },
-            { id: 'leg_bye', label: 'Leg Bye', cls: 'bg-surface-muted text-ink border-line hover:bg-surface-hover' },
+            { id: 'bye', label: 'Bye', cls: 'bg-surface-muted text-ink border-line hover:bg-surface-hover' },
             { id: 'penalty', label: 'Penalty', cls: 'bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-500/30' },
           ].map((ex) => (
             <button
@@ -1712,15 +1712,15 @@ export function LiveScoringPage() {
                     ? `1 No Ball + runs (Keep Strike adds 0 to striker)${isPowerOver ? ' (Power Over ×2)' : ''}`
                     : extraModal.type === 'no_pace'
                       ? `Fast delivery — ball not counted, runs credited to striker${isPowerOver ? ' (Power Over ×2)' : ''}`
-                      : extraModal.type === 'leg_bye'
-                        ? `Legal ball — leg bye runs added to extras${isPowerOver ? ' (Power Over ×2)' : ''}`
+                      : extraModal.type === 'bye'
+                        ? `Legal ball — bye runs added to team total only (not individual batter)${isPowerOver ? ' (Power Over ×2)' : ''}`
                         : extraModal.type === 'penalty'
                           ? `Penalty runs awarded to batting team (ball not counted)${isPowerOver ? ' (Power Over ×2)' : ''}`
                           : `Select runs${isPowerOver ? ' (Power Over ×2)' : ''}`}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {(extraModal.type === 'leg_bye' || extraModal.type === 'penalty'
+              {(extraModal.type === 'bye' || extraModal.type === 'penalty'
                 ? [
                   { n: 1, keepStrike: false },
                   { n: 2, keepStrike: false },
@@ -1792,8 +1792,8 @@ export function LiveScoringPage() {
                       ? `NB + ${opt.n}${opt.keepStrike ? ' (Keep Strike)' : ''}`
                       : extraModal.type === 'no_pace'
                         ? `NP + ${opt.n}${opt.keepStrike ? ' (Keep Strike)' : ''}`
-                        : extraModal.type === 'leg_bye'
-                          ? `${opt.n} LB`
+                        : extraModal.type === 'bye'
+                          ? `${opt.n} Bye`
                           : `${opt.n} Pen`}
                 </button>
               ))}
@@ -2310,7 +2310,7 @@ export function LiveScoringPage() {
                     <option value="wide">Wide</option>
                     <option value="no_ball">No Ball</option>
                     <option value="no_pace">No Pace</option>
-                    <option value="leg_bye">Leg Bye</option>
+                    <option value="bye">Bye</option>
                     <option value="penalty">Penalty</option>
                     <option value="bye">Bye (Legacy)</option>
                   </select>
