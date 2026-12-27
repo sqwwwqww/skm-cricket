@@ -4,7 +4,13 @@ import { supabase } from '../lib/supabase';
 import { useCricketData } from '../context/DataContext';
 import { formatDecimal } from '../lib/cricketStats';
 import { buildInningsScorecard, isPowerOverEnabledForMatch } from '../lib/liveScoringEngine';
+import {
+  BroadcastCelebrationOverlay,
+  detectCelebrationEvent,
+  seedCelebrationState,
+} from '../components/live/BroadcastCelebrationOverlay';
 
+/** Sponsor video player that attempts unmuted autoplay first and falls back to muted if blocked. */
 /** Sponsor video player that attempts unmuted autoplay first and falls back to muted if blocked. */
 function SponsorVideoPlayer({ src, onEnded, className }) {
   const videoRef = useRef(null);
@@ -17,7 +23,7 @@ function SponsorVideoPlayer({ src, onEnded, className }) {
     if (playPromise && typeof playPromise.catch === 'function') {
       playPromise.catch(() => {
         el.muted = true;
-        el.play().catch(() => {});
+        el.play().catch(() => { });
       });
     }
   }, [src]);
@@ -91,6 +97,11 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
   const [tickerCtrl, setTickerCtrl] = useState(null);
   const [dismissedTriggerAt, setDismissedTriggerAt] = useState(null);
   const [dismissedTickerAt, setDismissedTickerAt] = useState(null);
+  const [celebrationEvent, setCelebrationEvent] = useState(null);
+  const seenBallIdsRef = useRef(new Set());
+  const triggeredMilestonesRef = useRef(new Set());
+  const seededMatchIdRef = useRef(null);
+  const clearCelebration = useCallback(() => setCelebrationEvent(null), []);
 
   const DEFAULT_TICKER_TEXT =
     'Jayantkumar Ratilal Shah • Hema Shah • Chandrakant shah (Kaka) • Pratik Shah • Nilesh Kothari • Gajendra Chaturvedi • Atish Devani • Mayank Sanghvi • Well Wisher • Praful Jotangia • Well Wisher • Hitesh Asher • Well Wisher Overseas • Ravindra PAL • Khush Gohil • Jignesh Mehta • Upesh Desai • Hardik Mehta • Parin Vora • Well Wisher (Cold Drink) • Ravi Vishwakarma • Nandlal Bhai • Well Wisher Overseas • Jaideep • Vaibhav Shah • Harshil Sanghvi • Chandresh Sanghvi • Paresh Damania • Rajendra Salvi • Pradeep Bhai';
@@ -190,13 +201,35 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
       ]);
 
       if (!mRes.error && mRes.data) {
-        setMatch(mRes.data);
+        const nextMatch = mRes.data;
+        const nextDeliveries = delRes.data || [];
+
+        if (seededMatchIdRef.current !== nextMatch.id) {
+          seenBallIdsRef.current = new Set();
+          triggeredMilestonesRef.current = new Set();
+          seedCelebrationState(nextDeliveries, seenBallIdsRef.current, triggeredMilestonesRef.current);
+          seededMatchIdRef.current = nextMatch.id;
+        } else {
+          const evt = detectCelebrationEvent({
+            match: nextMatch,
+            nextDeliveries,
+            seenBallIds: seenBallIdsRef.current,
+            triggeredMilestones: triggeredMilestonesRef.current,
+            playersMap: maps.playersMap,
+          });
+          nextDeliveries.forEach((d) => {
+            if (d?.id && !String(d.id).startsWith('temp-')) seenBallIdsRef.current.add(d.id);
+          });
+          if (evt) setCelebrationEvent(evt);
+        }
+
+        setMatch(nextMatch);
         setInningsList(innRes.data || []);
-        setDeliveries(delRes.data || []);
+        setDeliveries(nextDeliveries);
       }
       setInitialLoaded(true);
     },
-    [routeMatchId, resolvedMatchId]
+    [routeMatchId, resolvedMatchId, maps.playersMap]
   );
 
   // Initial load & live match auto-discovery for /overlay/live
@@ -415,9 +448,8 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
   const sponsorOverlayEl = showSponsorOverlay ? (
     isFullscreenSponsor ? (
       <div
-        className={`${positionClass} inset-0 z-50 flex items-center justify-center ${
-          broadcastCtrl.sponsor_video_url ? 'bg-black' : 'bg-black/95 p-4 sm:p-8'
-        }`}
+        className={`${positionClass} inset-0 z-50 flex items-center justify-center ${broadcastCtrl.sponsor_video_url ? 'bg-black' : 'bg-black/95 p-4 sm:p-8'
+          }`}
       >
         {sponsorVideoSrc ? (
           <SponsorVideoPlayer
@@ -485,6 +517,7 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
 
   return (
     <div className={rootClass}>
+      <BroadcastCelebrationOverlay event={celebrationEvent} onDone={clearCelebration} />
       {sponsorOverlayEl}
       <div
         className={`${positionClass} inset-x-0 bottom-2 sm:bottom-3 px-2 sm:px-6 flex justify-center pointer-events-none`}
@@ -493,183 +526,183 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
           style={containerStyle}
           className="w-full max-w-[1280px] flex flex-col items-center gap-1 pointer-events-auto"
         >
-        {tickerEl}
-        {/* Optional subtle top pill row for Power Over / Boundary / Category */}
-        <div className="w-full max-w-[1280px] flex items-center justify-between px-2 text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider">
-          <div className="flex items-center gap-1.5">
-            <span className="px-2 py-0.5 rounded bg-[#18110B]/90 text-amber-300 border border-amber-400/50 shadow">
-              {category ? `SKM-3 • ${category.name}` : 'SKM LIVE'}
-            </span>
-            {isPowerOver && (
-              <span className="px-2 py-0.5 rounded bg-amber-400 text-[#18110B] shadow animate-pulse">
-                ⚡ POWER OVER (2X RUNS | -5 WKT)
+          {tickerEl}
+          {/* Optional subtle top pill row for Power Over / Boundary / Category */}
+          <div className="w-full max-w-[1280px] flex items-center justify-between px-2 text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider">
+            <div className="flex items-center gap-1.5">
+              <span className="px-2 py-0.5 rounded bg-[#18110B]/90 text-amber-300 border border-amber-400/50 shadow">
+                {category ? `SKM-3 • ${category.name}` : 'SKM LIVE'}
+              </span>
+              {isPowerOver && (
+                <span className="px-2 py-0.5 rounded bg-amber-400 text-[#18110B] shadow animate-pulse">
+                  ⚡ POWER OVER (2X RUNS | -5 WKT)
+                </span>
+              )}
+            </div>
+            {isBoundaryOrWicket && match.status === 'live' && (
+              <span
+                className={`px-2.5 py-0.5 rounded shadow font-black ${lastBall.is_wicket
+                  ? 'bg-rose-600 text-white'
+                  : lastBall.is_six
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'bg-sky-400 text-slate-950'
+                  }`}
+              >
+                {lastBall.is_wicket ? 'WICKET!' : lastBall.is_six ? 'SIX!' : 'FOUR!'}
               </span>
             )}
           </div>
-          {isBoundaryOrWicket && match.status === 'live' && (
-            <span
-              className={`px-2.5 py-0.5 rounded shadow font-black ${lastBall.is_wicket
-                ? 'bg-rose-600 text-white'
-                : lastBall.is_six
-                  ? 'bg-emerald-500 text-slate-950'
-                  : 'bg-sky-400 text-slate-950'
-                }`}
-            >
-              {lastBall.is_wicket ? 'WICKET!' : lastBall.is_six ? 'SIX!' : 'FOUR!'}
-            </span>
-          )}
-        </div>
 
-        {/* Main Broadcast Scoreboard Strip */}
-        <div className="w-full max-w-[1280px] rounded-xl overflow-hidden shadow-[0_10px_30px_rgba(0,0,0,0.45)] border-2 border-amber-300/80 bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#F59E0B] text-[#18110B] flex items-stretch">
-          {/* Left Gold Accent Strip + Batting Team Crest */}
-          <div className="flex items-center gap-2 sm:gap-2.5 pl-2 sm:pl-3 pr-2 sm:pr-3.5 py-1 bg-gradient-to-b from-amber-300/40 to-amber-500/30 border-r border-amber-900/15">
-            <TeamCrest team={battingTeam} fallbackCode="BAT" />
+          {/* Main Broadcast Scoreboard Strip */}
+          <div className="w-full max-w-[1280px] rounded-xl overflow-hidden shadow-[0_10px_30px_rgba(0,0,0,0.45)] border-2 border-amber-300/80 bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#F59E0B] text-[#18110B] flex items-stretch">
+            {/* Left Gold Accent Strip + Batting Team Crest */}
+            <div className="flex items-center gap-2 sm:gap-2.5 pl-2 sm:pl-3 pr-2 sm:pr-3.5 py-1 bg-gradient-to-b from-amber-300/40 to-amber-500/30 border-r border-amber-900/15">
+              <TeamCrest team={battingTeam} fallbackCode="BAT" />
 
-            {/* Two Active Batters */}
-            <div className="min-w-[125px] sm:min-w-[195px] space-y-0">
-              {/* Striker */}
-              <div className="flex items-center justify-between gap-2 sm:gap-3.5 text-[11px] sm:text-[13px] leading-tight font-extrabold">
-                <div className="flex items-center gap-1 min-w-0">
-                  <span className="text-[#18110B] text-[10px] font-black shrink-0" aria-hidden="true">
-                    ▸
-                  </span>
-                  <span className="truncate">{formatBroadcastName(striker?.name)}</span>
-                </div>
-                <div className="flex items-baseline gap-1.5 sm:gap-2 tabular-nums shrink-0">
-                  <span className="text-xs sm:text-base font-black">{striker ? striker.runs : 0}</span>
-                  <span className="text-[10px] sm:text-[11px] font-bold opacity-80">
-                    {striker ? striker.balls : 0}
-                  </span>
-                </div>
-              </div>
-
-              {/* Non-Striker */}
-              <div className="flex items-center justify-between gap-2 sm:gap-3.5 text-[11px] sm:text-[13px] leading-tight font-bold opacity-90">
-                <div className="flex items-center gap-1 min-w-0 pl-3 sm:pl-3.5">
-                  <span className="truncate">{formatBroadcastName(nonStriker?.name)}</span>
-                </div>
-                <div className="flex items-baseline gap-1.5 sm:gap-2 tabular-nums shrink-0">
-                  <span className="text-xs sm:text-base font-extrabold">{nonStriker ? nonStriker.runs : 0}</span>
-                  <span className="text-[10px] sm:text-[11px] font-semibold opacity-80">
-                    {nonStriker ? nonStriker.balls : 0}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Center Dark Team Name Block */}
-          <div className="bg-[#18110B] text-amber-50 px-2.5 sm:px-4 py-1 flex flex-col justify-center items-center text-center min-w-[74px] sm:min-w-[120px] -skew-x-6 mx-[-4px] z-10">
-            <div className="skew-x-6 leading-none">
-              <div className="text-[8px] sm:text-[10px] font-bold tracking-widest text-amber-300 uppercase">
-                {battingTeam?.short_code || 'TEAM'}
-              </div>
-              <div className="text-[11px] sm:text-sm font-black tracking-wide uppercase truncate max-w-[82px] sm:max-w-[125px] mt-0.5">
-                {(battingTeam?.name || 'BATTING').toUpperCase()}
-              </div>
-            </div>
-          </div>
-
-          {/* Center Cream Score Block */}
-          <div className="bg-[#FEF3C7] text-[#18110B] px-3 sm:px-5 py-1 flex items-center justify-center -skew-x-6 z-10 border-x border-amber-900/20">
-            <div className="skew-x-6 text-base sm:text-2xl font-black leading-none tracking-tight tabular-nums whitespace-nowrap">
-              {scorecard.totalRuns}-{scorecard.totalWickets}
-            </div>
-          </div>
-
-          {/* Adjacent Dark Overs / Balls Block */}
-          <div className="bg-[#18110B] text-white px-2.5 sm:px-4 py-1 flex flex-col justify-center items-center text-center -skew-x-6 mx-[-4px] z-10">
-            <div className="skew-x-6 leading-tight tabular-nums">
-              <div className="text-[8px] sm:text-[10px] font-bold tracking-widest text-amber-300 uppercase">
-                OVERS
-              </div>
-              <div className="text-[11px] sm:text-base font-black leading-none">
-                {scorecard.oversDisplay}
-                <span className="text-[9px] sm:text-[11px] font-semibold text-amber-200/80">
-                  /{oversLimit}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Right Gold Block: Chase Target OR Current Bowler + Recent Balls */}
-          <div className="flex-1 flex items-center justify-between gap-2 pl-3 sm:pl-4 pr-2 sm:pr-3 py-1">
-            {match.status === 'completed' && match.result_summary ? (
-              <div className="flex-1 text-center font-black text-xs sm:text-sm uppercase tracking-wide truncate px-2">
-                {match.result_summary}
-              </div>
-            ) : isChase ? (
-              <div className="flex-1 flex items-center justify-between gap-2 sm:gap-4 min-w-0 tabular-nums">
-                <div className="min-w-0 leading-tight">
-                  <div className="text-[8px] sm:text-[10px] font-extrabold uppercase opacity-80 tracking-wider">
-                    BOWLER
+              {/* Two Active Batters */}
+              <div className="min-w-[125px] sm:min-w-[195px] space-y-0">
+                {/* Striker */}
+                <div className="flex items-center justify-between gap-2 sm:gap-3.5 text-[11px] sm:text-[13px] leading-tight font-extrabold">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="text-[#18110B] text-[10px] font-black shrink-0" aria-hidden="true">
+                      ▸
+                    </span>
+                    <span className="truncate">{formatBroadcastName(striker?.name)}</span>
                   </div>
-                  <div className="text-[11px] sm:text-[14px] font-black uppercase truncate">
-                    {formatBroadcastName(currentBowler?.name)}{' '}
-                    {currentBowler
-                      ? `${currentBowler.wickets}-${currentBowler.runs} (${currentBowler.oversDisplay})`
-                      : ''}
+                  <div className="flex items-baseline gap-1.5 sm:gap-2 tabular-nums shrink-0">
+                    <span className="text-xs sm:text-base font-black">{striker ? striker.runs : 0}</span>
+                    <span className="text-[10px] sm:text-[11px] font-bold opacity-80">
+                      {striker ? striker.balls : 0}
+                    </span>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 sm:gap-3.5 shrink-0">
-                  <div className="flex items-center gap-1 sm:gap-1.5">
-                    <div className="leading-none text-right text-[8px] sm:text-[10px] font-extrabold uppercase opacity-85">
-                      <div>RUNS</div>
-                      <div>NEED</div>
+
+                {/* Non-Striker */}
+                <div className="flex items-center justify-between gap-2 sm:gap-3.5 text-[11px] sm:text-[13px] leading-tight font-bold opacity-90">
+                  <div className="flex items-center gap-1 min-w-0 pl-3 sm:pl-3.5">
+                    <span className="truncate">{formatBroadcastName(nonStriker?.name)}</span>
+                  </div>
+                  <div className="flex items-baseline gap-1.5 sm:gap-2 tabular-nums shrink-0">
+                    <span className="text-xs sm:text-base font-extrabold">{nonStriker ? nonStriker.runs : 0}</span>
+                    <span className="text-[10px] sm:text-[11px] font-semibold opacity-80">
+                      {nonStriker ? nonStriker.balls : 0}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Center Dark Team Name Block */}
+            <div className="bg-[#18110B] text-amber-50 px-2.5 sm:px-4 py-1 flex flex-col justify-center items-center text-center min-w-[74px] sm:min-w-[120px] -skew-x-6 mx-[-4px] z-10">
+              <div className="skew-x-6 leading-none">
+                <div className="text-[8px] sm:text-[10px] font-bold tracking-widest text-amber-300 uppercase">
+                  {battingTeam?.short_code || 'TEAM'}
+                </div>
+                <div className="text-[11px] sm:text-sm font-black tracking-wide uppercase truncate max-w-[82px] sm:max-w-[125px] mt-0.5">
+                  {(battingTeam?.name || 'BATTING').toUpperCase()}
+                </div>
+              </div>
+            </div>
+
+            {/* Center Cream Score Block */}
+            <div className="bg-[#FEF3C7] text-[#18110B] px-3 sm:px-5 py-1 flex items-center justify-center -skew-x-6 z-10 border-x border-amber-900/20">
+              <div className="skew-x-6 text-base sm:text-2xl font-black leading-none tracking-tight tabular-nums whitespace-nowrap">
+                {scorecard.totalRuns}-{scorecard.totalWickets}
+              </div>
+            </div>
+
+            {/* Adjacent Dark Overs / Balls Block */}
+            <div className="bg-[#18110B] text-white px-2.5 sm:px-4 py-1 flex flex-col justify-center items-center text-center -skew-x-6 mx-[-4px] z-10">
+              <div className="skew-x-6 leading-tight tabular-nums">
+                <div className="text-[8px] sm:text-[10px] font-bold tracking-widest text-amber-300 uppercase">
+                  OVERS
+                </div>
+                <div className="text-[11px] sm:text-base font-black leading-none">
+                  {scorecard.oversDisplay}
+                  <span className="text-[9px] sm:text-[11px] font-semibold text-amber-200/80">
+                    /{oversLimit}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Gold Block: Chase Target OR Current Bowler + Recent Balls */}
+            <div className="flex-1 flex items-center justify-between gap-2 pl-3 sm:pl-4 pr-2 sm:pr-3 py-1">
+              {match.status === 'completed' && match.result_summary ? (
+                <div className="flex-1 text-center font-black text-xs sm:text-sm uppercase tracking-wide truncate px-2">
+                  {match.result_summary}
+                </div>
+              ) : isChase ? (
+                <div className="flex-1 flex items-center justify-between gap-2 sm:gap-4 min-w-0 tabular-nums">
+                  <div className="min-w-0 leading-tight">
+                    <div className="text-[8px] sm:text-[10px] font-extrabold uppercase opacity-80 tracking-wider">
+                      BOWLER
                     </div>
-                    <span className="text-base sm:text-2xl font-black leading-none">{runsNeeded}</span>
-                  </div>
-                  <div className="flex items-center gap-1 sm:gap-1.5">
-                    <div className="leading-none text-right text-[8px] sm:text-[10px] font-extrabold uppercase opacity-85">
-                      <div>BALLS</div>
-                      <div>LEFT</div>
+                    <div className="text-[11px] sm:text-[14px] font-black uppercase truncate">
+                      {formatBroadcastName(currentBowler?.name)}{' '}
+                      {currentBowler
+                        ? `${currentBowler.wickets}-${currentBowler.runs} (${currentBowler.oversDisplay})`
+                        : ''}
                     </div>
-                    <span className="text-base sm:text-2xl font-black leading-none">{ballsLeft}</span>
+                  </div>
+                  <div className="flex items-center gap-2 sm:gap-3.5 shrink-0">
+                    <div className="flex items-center gap-1 sm:gap-1.5">
+                      <div className="leading-none text-right text-[8px] sm:text-[10px] font-extrabold uppercase opacity-85">
+                        <div>RUNS</div>
+                        <div>NEED</div>
+                      </div>
+                      <span className="text-base sm:text-2xl font-black leading-none">{runsNeeded}</span>
+                    </div>
+                    <div className="flex items-center gap-1 sm:gap-1.5">
+                      <div className="leading-none text-right text-[8px] sm:text-[10px] font-extrabold uppercase opacity-85">
+                        <div>BALLS</div>
+                        <div>LEFT</div>
+                      </div>
+                      <span className="text-base sm:text-2xl font-black leading-none">{ballsLeft}</span>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ) : (
-              <div className="flex-1 flex items-center justify-between gap-2 sm:gap-4 min-w-0">
-                <div className="min-w-0 leading-tight">
-                  <div className="text-[9px] sm:text-[11px] font-extrabold uppercase opacity-80 tracking-wider">
-                    BOWLER • CRR {formatDecimal(scorecard.crr || 0, 2)}
+              ) : (
+                <div className="flex-1 flex items-center justify-between gap-2 sm:gap-4 min-w-0">
+                  <div className="min-w-0 leading-tight">
+                    <div className="text-[9px] sm:text-[11px] font-extrabold uppercase opacity-80 tracking-wider">
+                      BOWLER • CRR {formatDecimal(scorecard.crr || 0, 2)}
+                    </div>
+                    <div className="text-xs sm:text-[15px] font-black uppercase truncate tabular-nums">
+                      {formatBroadcastName(currentBowler?.name)}{' '}
+                      {currentBowler
+                        ? `${currentBowler.wickets}-${currentBowler.runs} (${currentBowler.oversDisplay})`
+                        : ''}
+                    </div>
                   </div>
-                  <div className="text-xs sm:text-[15px] font-black uppercase truncate tabular-nums">
-                    {formatBroadcastName(currentBowler?.name)}{' '}
-                    {currentBowler
-                      ? `${currentBowler.wickets}-${currentBowler.runs} (${currentBowler.oversDisplay})`
-                      : ''}
-                  </div>
+
+                  {/* Recent balls of current over (hidden on very narrow widths if needed, fits cleanly on landscape) */}
+                  {recentOverBalls.length > 0 && (
+                    <div className="hidden sm:flex items-center gap-1 shrink-0">
+                      {recentOverBalls.map((b, idx) => (
+                        <span
+                          key={b.id || idx}
+                          className={`px-1.5 py-0.5 rounded text-[10px] sm:text-xs font-black tabular-nums ${b.is_wicket
+                            ? 'bg-rose-600 text-white'
+                            : b.is_six
+                              ? 'bg-emerald-700 text-white'
+                              : b.is_four
+                                ? 'bg-sky-700 text-white'
+                                : 'bg-[#18110B]/90 text-amber-200'
+                            }`}
+                        >
+                          {b.badge}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
+              )}
 
-                {/* Recent balls of current over (hidden on very narrow widths if needed, fits cleanly on landscape) */}
-                {recentOverBalls.length > 0 && (
-                  <div className="hidden sm:flex items-center gap-1 shrink-0">
-                    {recentOverBalls.map((b, idx) => (
-                      <span
-                        key={b.id || idx}
-                        className={`px-1.5 py-0.5 rounded text-[10px] sm:text-xs font-black tabular-nums ${b.is_wicket
-                          ? 'bg-rose-600 text-white'
-                          : b.is_six
-                            ? 'bg-emerald-700 text-white'
-                            : b.is_four
-                              ? 'bg-sky-700 text-white'
-                              : 'bg-[#18110B]/90 text-amber-200'
-                          }`}
-                      >
-                        {b.badge}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Bowling Team Crest */}
-            <TeamCrest team={bowlingTeam} fallbackCode="BWL" />
+              {/* Bowling Team Crest */}
+              <TeamCrest team={bowlingTeam} fallbackCode="BWL" />
+            </div>
           </div>
-        </div>
         </div>
       </div>
     </div>

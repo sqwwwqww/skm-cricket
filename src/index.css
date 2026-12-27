@@ -383,3 +383,116 @@ html {
   width: max-content;
   animation: skm-ticker-once 45s linear 1 forwards;
 }
+
+/* IPL-Style Broadcast Celebration Animations */
+@keyframes skm-celeb-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.45) translateY(24px);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(1.08) translateY(-4px);
+  }
+  30% {
+    transform: scale(0.98) translateY(0);
+  }
+  42% {
+    transform: scale(1) translateY(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.02) translateY(0);
+  }
+}
+
+.animate-skm-celeb-pop {
+  animation: skm-celeb-pop 650ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes skm-celeb-ring {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.5);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.1);
+  }
+}
+
+.animate-skm-celeb-ring {
+  animation: skm-celeb-ring 1.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-skm-celeb-ring-delayed {
+  animation: skm-celeb-ring 1.45s cubic-bezier(0.16, 1, 0.3, 1) 280ms forwards;
+  opacity: 0;
+}
+
+@keyframes skm-celeb-shine {
+  0% {
+    transform: translateX(-140%) skewX(-20deg);
+  }
+  100% {
+    transform: translateX(240%) skewX(-20deg);
+  }
+}
+
+.animate-skm-celeb-shine {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.28) 50%,
+    transparent 100%
+  );
+  animation: skm-celeb-shine 1.3s ease-in-out 250ms 2;
+  pointer-events: none;
+}
+
+.skm-celeb-beam {
+  position: absolute;
+  top: -20%;
+  width: 36vw;
+  height: 140vh;
+  background: linear-gradient(
+    to bottom,
+    rgba(250, 204, 21, 0.32),
+    rgba(250, 204, 21, 0.08) 55%,
+    transparent
+  );
+  filter: blur(18px);
+  pointer-events: none;
+}
+
+.skm-celeb-beam-left {
+  left: -8%;
+  transform-origin: top left;
+  animation: skm-beam-sweep-left 4.5s ease-in-out infinite alternate;
+}
+
+.skm-celeb-beam-right {
+  right: -8%;
+  transform-origin: top right;
+  animation: skm-beam-sweep-right 4.5s ease-in-out infinite alternate;
+}
+
+@keyframes skm-beam-sweep-left {
+  0% {
+    transform: rotate(-18deg);
+  }
+  100% {
+    transform: rotate(12deg);
+  }
+}
+
+@keyframes skm-beam-sweep-right {
+  0% {
+    transform: rotate(18deg);
+  }
+  100% {
+    transform: rotate(-12deg);
+  }
+}

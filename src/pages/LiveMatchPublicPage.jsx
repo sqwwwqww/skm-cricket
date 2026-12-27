@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Share2, CheckCircle2, Trophy, Swords, Wifi, RefreshCw, Tv, Zap, Pencil, Award } from 'lucide-react';
 import { supabase } from '../lib/supabase';
@@ -11,6 +11,11 @@ import {
   formatMvpPoints,
 } from '../lib/cricketStats';
 import { buildInningsScorecard, isPowerOverEnabledForMatch } from '../lib/liveScoringEngine';
+import {
+  BroadcastCelebrationOverlay,
+  detectCelebrationEvent,
+  seedCelebrationState,
+} from '../components/live/BroadcastCelebrationOverlay';
 import {
   PlayerLink,
   CategoryPill,
@@ -54,6 +59,11 @@ export function LiveMatchPublicPage() {
   const [error, setError] = useState(null);
   const [copied, setCopied] = useState(false);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
+  const [celebrationEvent, setCelebrationEvent] = useState(null);
+  const seenBallIdsRef = useRef(new Set());
+  const triggeredMilestonesRef = useRef(new Set());
+  const seededMatchIdRef = useRef(null);
+  const clearCelebration = useCallback(() => setCelebrationEvent(null), []);
 
   const loadPublicMatch = useCallback(async () => {
     try {
@@ -64,12 +74,34 @@ export function LiveMatchPublicPage() {
         supabase.from('match_players').select('*').eq('match_id', matchId),
       ]);
       if (mRes.error) throw mRes.error;
-      setMatch(mRes.data);
+      const nextMatch = mRes.data;
+      const nextDeliveries = delRes.data || [];
+
+      if (seededMatchIdRef.current !== nextMatch.id) {
+        seenBallIdsRef.current = new Set();
+        triggeredMilestonesRef.current = new Set();
+        seedCelebrationState(nextDeliveries, seenBallIdsRef.current, triggeredMilestonesRef.current);
+        seededMatchIdRef.current = nextMatch.id;
+      } else {
+        const evt = detectCelebrationEvent({
+          match: nextMatch,
+          nextDeliveries,
+          seenBallIds: seenBallIdsRef.current,
+          triggeredMilestones: triggeredMilestonesRef.current,
+          playersMap: maps.playersMap,
+        });
+        nextDeliveries.forEach((d) => {
+          if (d?.id && !String(d.id).startsWith('temp-')) seenBallIdsRef.current.add(d.id);
+        });
+        if (evt) setCelebrationEvent(evt);
+      }
+
+      setMatch(nextMatch);
       setInningsList(innRes.data || []);
-      setDeliveries(delRes.data || []);
+      setDeliveries(nextDeliveries);
       setMatchPlayers(mpRes.data || []);
-      if (mRes.data.current_innings_number) {
-        setActiveInningsTab(mRes.data.current_innings_number);
+      if (nextMatch.current_innings_number) {
+        setActiveInningsTab(nextMatch.current_innings_number);
       }
       setError(null);
     } catch (err) {
@@ -77,7 +109,7 @@ export function LiveMatchPublicPage() {
     } finally {
       setLoading(false);
     }
-  }, [matchId]);
+  }, [matchId, maps.playersMap]);
 
   useEffect(() => {
     loadPublicMatch();
@@ -284,6 +316,7 @@ export function LiveMatchPublicPage() {
 
   return (
     <div className="space-y-6 animate-fade-up">
+      <BroadcastCelebrationOverlay event={celebrationEvent} onDone={clearCelebration} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link to="/matches" className="inline-flex items-center gap-1.5 text-sm font-medium text-ink-muted hover:text-ink transition-colors">
           <ArrowLeft className="w-4 h-4" /> Back to Matches
