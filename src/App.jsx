@@ -4,7 +4,11 @@ import { ThemeProvider } from './context/ThemeContext';
 import { DataProvider } from './context/DataContext';
 import { FilterProvider } from './context/FilterContext';
 import { AppShell } from './components/layout/AppShell';
+import { AdminAccessGate } from './components/auth/AdminAccessGate';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+
+// Set to false whenever you want to re-open the website to public viewers.
+const SITE_ADMIN_LOCK_ENABLED = true;
 import { LoadingSkeleton } from './components/ui/AnimatedPrimitives';
 
 const OverviewPage = lazy(() =>
@@ -63,7 +67,8 @@ export default function App() {
         <ThemeProvider>
           <DataProvider>
             <FilterProvider>
-              <AppShell>
+              <AdminAccessGate enabled={SITE_ADMIN_LOCK_ENABLED}>
+                <AppShell>
                 <Suspense fallback={<LoadingSkeleton rows={6} />}>
                   <Routes>
                     <Route path="/" element={<OverviewPage />} />
@@ -88,7 +93,8 @@ export default function App() {
                     <Route path="*" element={<Navigate to="/" replace />} />
                   </Routes>
                 </Suspense>
-              </AppShell>
+                </AppShell>
+              </AdminAccessGate>
             </FilterProvider>
           </DataProvider>
         </ThemeProvider>
