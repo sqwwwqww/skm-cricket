@@ -68,13 +68,18 @@ export function LiveMatchPublicPage() {
   const loadPublicMatch = useCallback(async () => {
     try {
       const [mRes, innRes, delRes, mpRes] = await Promise.all([
-        supabase.from('matches').select('*').eq('id', matchId).single(),
+        supabase.from('matches').select('*').eq('id', matchId).maybeSingle(),
         supabase.from('match_innings').select('*').eq('match_id', matchId).order('innings_number'),
         supabase.from('ball_events').select('*').eq('match_id', matchId).order('sequence_number'),
         supabase.from('match_players').select('*').eq('match_id', matchId),
       ]);
       if (mRes.error) throw mRes.error;
       const nextMatch = mRes.data;
+      if (!nextMatch) {
+        setMatch(null);
+        setError('This match was deleted or does not exist.');
+        return;
+      }
       const nextDeliveries = delRes.data || [];
 
       if (seededMatchIdRef.current !== nextMatch.id) {

@@ -383,7 +383,7 @@ export function LiveScoringPage() {
   const loadMatchData = useCallback(async (force = false) => {
     try {
       const [mRes, innRes, delRes, mpRes, audRes, aiRes] = await Promise.all([
-        supabase.from('matches').select('*').eq('id', matchId).single(),
+        supabase.from('matches').select('*').eq('id', matchId).maybeSingle(),
         supabase.from('match_innings').select('*').eq('match_id', matchId).order('innings_number'),
         supabase.from('ball_events').select('*').eq('match_id', matchId).order('sequence_number'),
         supabase.from('match_players').select('*').eq('match_id', matchId),
@@ -391,6 +391,11 @@ export function LiveScoringPage() {
         supabase.from('ai_event_suggestions').select('*').eq('match_id', matchId).eq('status', 'pending'),
       ]);
       if (mRes.error) throw mRes.error;
+      if (!mRes.data) {
+        setMatch(null);
+        setPageError('This match was deleted or does not exist.');
+        return;
+      }
       // Avoid stomping on active optimistic scoring if background writes are still in-flight
       if (!force && pendingWritesRef.current > 0) return;
       latestMatchRef.current = mRes.data;

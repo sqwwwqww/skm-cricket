@@ -195,7 +195,7 @@ export function LiveBroadcastOverlayPage({ embedded = false, matchIdOverride = n
       }
 
       const [mRes, innRes, delRes] = await Promise.all([
-        supabase.from('matches').select('*').eq('id', targetId).single(),
+        supabase.from('matches').select('*').eq('id', targetId).maybeSingle(),
         supabase.from('match_innings').select('*').eq('match_id', targetId).order('innings_number'),
         supabase.from('ball_events').select('*').eq('match_id', targetId).order('sequence_number'),
       ]);
